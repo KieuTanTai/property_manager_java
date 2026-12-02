@@ -1,0 +1,16 @@
+package com.example.contract.repository;
+
+import com.example.contract.model.*;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.domain.Pageable;
+import java.util.*;
+
+public interface InvoiceRepository extends JpaRepository<MonthlyInvoiceModel, UUID> {
+
+    List<MonthlyInvoiceModel> findByInvoiceContractId(UUID contractId);
+
+    List<MonthlyInvoiceModel> findByInvoiceStatus(EInvoiceStatus status);
+    List<MonthlyInvoiceModel> findByInvoiceStatus(EInvoiceStatus status, Pageable page);
+    List<MonthlyInvoiceModel> findByInvoiceStatusAndInvoiceIdLessThan(EInvoiceStatus status, UUID cursor, Pageable page);
+    List<MonthlyInvoiceModel> findByInvoiceIdLessThan(UUID cursor, Pageable page);
+}

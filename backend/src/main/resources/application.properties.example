@@ -1,0 +1,3 @@
+# Example template. Copy to application.properties and supply credentials via environment variables.
+
+spring.application.name=backend

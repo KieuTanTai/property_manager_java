@@ -1,10 +1,7 @@
 package com.example.shared.enums;
 
-public enum ESystemUserGender
-{
-    Unspecified,
-
-    Male,
-
-    Female 
+public enum ESystemUserGender {
+    UNSPECIFIED,
+    MALE,
+    FEMALE
 }

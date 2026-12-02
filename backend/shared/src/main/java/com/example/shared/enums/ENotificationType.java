@@ -1,10 +1,7 @@
 package com.example.shared.enums;
 
-public enum ENotificationType
-{
+public enum ENotificationType {
     Violation,
-
     Ticket,
-
     Other
 }

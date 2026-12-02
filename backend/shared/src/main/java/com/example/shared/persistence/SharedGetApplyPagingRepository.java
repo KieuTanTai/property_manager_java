@@ -8,6 +8,7 @@ import java.util.function.Function;
 import com.example.shared.persistence.record.RecordBaseCursorPage;
 
 public final class SharedGetApplyPagingRepository {
+
     private SharedGetApplyPagingRepository() {
     }
 

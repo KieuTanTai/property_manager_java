@@ -1,0 +1,10 @@
+{
+  "maxPasswordLength": 50,
+  "minPasswordLength": 6,
+  "requireUppercase": true,
+  "requireLowercase": true,
+  "requireDigit": true,
+  "requiredSpecialCharacter": true,
+  "regexForEmail": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$",
+  "regexForPhoneNumber": "^0[235789]\\d{8}$"
+}

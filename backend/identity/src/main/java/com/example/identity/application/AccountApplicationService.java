@@ -1,0 +1,186 @@
+package com.example.identity.application;
+
+import com.example.identity.application.record.RecordLoginResponse;
+import com.example.identity.interfaces.IMappingHelper;
+import com.example.identity.interfaces.application.IAccountApplication;
+import com.example.identity.interfaces.repository.IAccountRepository;
+import com.example.identity.interfaces.repository.IProfileRepository;
+import com.example.identity.interfaces.repository.IRoleRepository;
+import com.example.identity.models.account.AccountModel;
+import com.example.identity.models.profile.UserProfileModel;
+import com.example.identity.models.role.RoleModel;
+import com.example.identity.interfaces.IIdentityHelper;
+import com.example.identity.interfaces.credentials.IJwtTokenService;
+import com.example.shared.persistence.record.auth.RecordAuthResponse;
+import com.example.shared.persistence.record.RecordBaseCursorPage;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+@Service
+public class AccountApplicationService implements IAccountApplication {
+
+    private final IAccountRepository accounts;
+    private final IRoleRepository roles;
+    private final IProfileRepository profiles;
+    private final IMappingHelper mapper;
+    private final IJwtTokenService jwtService;
+    private final IIdentityHelper identityHelper;
+
+    public AccountApplicationService(IAccountRepository accounts, IRoleRepository roles, IProfileRepository profiles,
+            IMappingHelper mapper, IJwtTokenService jwtService, IIdentityHelper identityHelper) {
+        this.accounts = accounts;
+        this.roles = roles;
+        this.profiles = profiles;
+        this.mapper = mapper;
+        this.jwtService = jwtService;
+        this.identityHelper = identityHelper;
+    }
+
+    @Override
+    @Transactional
+    public RecordAuthResponse register(String email, String password) {
+        validateCredentials(email, password);
+        String normalized = email.trim();
+        if (accounts.existsByEmailIgnoreCase(normalized)) {
+            throw new IllegalArgumentException("Account email is existed.");
+        }
+        AccountModel account = new AccountModel(normalized, identityHelper.getHashPassword(password));
+        RoleModel customer = roles.findByCode("customer").orElseGet(() -> roles.save(new RoleModel("customer", "Customer")));
+        account.addRole(customer);
+        return mapper.mapAuthResponse(accounts.save(account));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public RecordLoginResponse login(String email, String password) {
+        validateCredentials(email, password);
+        AccountModel account = accounts.findByEmailIgnoreCase(email.trim()).orElseThrow(() -> new IllegalArgumentException("Account credentials are invalid."));
+        if (!account.isActive() || !identityHelper.verifyPassword(password, account.getPasswordHash())) {
+            throw new IllegalArgumentException("Account credentials are invalid.");
+        }
+        UserProfileModel profile = profiles.findByAccountId(account.getAccountId()).orElse(null);
+        return new RecordLoginResponse(mapper.mapAuthResponse(account), profile == null ? null : mapper.mapProfileResponse(profile), jwtService.generateAccessToken(account));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<AccountModel> getAllAccounts() {
+        return accounts.findAll();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public RecordBaseCursorPage<AccountModel> getPage(UUID cursor, int pageSize, Boolean active) {
+        if (pageSize < 1) {
+            throw new IllegalArgumentException("Page size must be greater than 0.");
+        }
+
+        int limit = Math.min(pageSize, 100);
+        List<AccountModel> rows = accounts.findPage(cursor, active, limit + 1);
+        boolean hasMore = rows.size() > limit;
+        List<AccountModel> items = hasMore ? rows.subList(0, limit) : rows;
+        UUID nextCursor = hasMore && !items.isEmpty()
+                ? items.get(items.size() - 1).getAccountId()
+                : null;
+        return new RecordBaseCursorPage<>(items, nextCursor, hasMore);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<AccountModel> getAccountsByRoleCode(String roleCode) {
+        if (roleCode == null || roleCode.isBlank()) {
+            throw new IllegalArgumentException("Role code is required.");
+        }
+        return accounts.findByRoleCode(roleCode.trim());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<AccountModel> getAccountByEmail(String email) {
+        return accounts.findByEmailIgnoreCase(email.trim());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<AccountModel> getAccountById(UUID id) {
+        return accounts.findById(id);
+    }
+
+    @Override
+    @Transactional
+    public int changePassword(String email, String oldPassword, String newPassword) {
+        validateCredentials(email, oldPassword);
+        validateCredentials(email, newPassword);
+        AccountModel account = accounts.findByEmailIgnoreCase(email.trim()).orElseThrow(() -> new IllegalArgumentException("Account credentials are invalid."));
+        if (!account.isActive() || !identityHelper.verifyPassword(oldPassword, account.getPasswordHash()) || oldPassword.equals(newPassword)) {
+            throw new IllegalArgumentException("Account credentials are invalid.");
+        }
+        account.setPasswordHash(identityHelper.getHashPassword(newPassword));
+        accounts.save(account);
+        return 1;
+    }
+
+    @Override
+    @Transactional
+    public int activateAccount(String email) {
+        AccountModel account = accounts.findByEmailIgnoreCase(email.trim()).orElseThrow(() -> new IllegalArgumentException("Account not found."));
+        if (account.isActive()) {
+            throw new IllegalArgumentException("Account is already active.");
+        
+        }account.setActive(true);
+        accounts.save(account);
+        return 1;
+    }
+
+    @Override
+    @Transactional
+    public int deactivateAccount(String email, String password) {
+        AccountModel account = accounts.findByEmailIgnoreCase(email.trim()).orElseThrow(() -> new IllegalArgumentException("Account credentials are invalid."));
+        if (!account.isActive() || !identityHelper.verifyPassword(password, account.getPasswordHash())) {
+            throw new IllegalArgumentException("Account credentials are invalid.");
+        }
+        account.setActive(false);
+        accounts.save(account);
+        return 1;
+    }
+
+    @Override
+    @Transactional
+    public int deactivateAccountByAdmin(UUID accountId) {
+        AccountModel account = accounts.findById(accountId).orElseThrow(() -> new IllegalArgumentException("Account not found."));
+        if (!account.isActive()) {
+            throw new IllegalArgumentException("Account is already inactive.");
+        
+        }account.setActive(false);
+        accounts.save(account);
+        return 1;
+    }
+
+    @Override
+    @Transactional
+    public int updateRange(List<AccountUpdate> updates) {
+        if (updates == null || updates.isEmpty()) {
+            throw new IllegalArgumentException("Account updates are required.");
+        }
+        for (AccountUpdate update : updates) {
+            if (update.accountId() == null || update.email() == null || update.email().isBlank() || update.email().length() > 255 || update.passwordHash() == null || update.passwordHash().isBlank() || update.passwordHash().length() > 255) {
+                throw new IllegalArgumentException("Account updates must contain valid account identifiers, emails, and passwords.");
+            }
+            AccountModel account = accounts.findById(update.accountId()).orElseThrow(() -> new IllegalArgumentException("Account not found."));
+            account.setEmail(update.email());
+            account.setPasswordHash(update.passwordHash());
+            account.setActive(update.active());
+            accounts.save(account);
+        }
+        return updates.size();
+    }
+
+    private void validateCredentials(String email, String password) {
+        if (!identityHelper.isEmailValid(email) || !identityHelper.isPasswordValid(password)) {
+            throw new IllegalArgumentException("A valid email and password are required.");
+        }
+    }
+}

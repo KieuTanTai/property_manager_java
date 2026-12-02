@@ -374,39 +374,26 @@ Kết quả đi theo chiều ngược lại. Logging dùng abstraction của `Sh
 7. Tách helper/enum vào `Utils`; chỉ đưa abstraction thực sự dùng chung vào `Shared`.
 8. Cập nhật `.csproj`, compose/Docker và tài liệu API nếu service cần được chạy độc lập.
 
-## 10. Spring Boot migration (Premise và TicketAndNotification)
+## 10. Spring Boot modules
 
-Bản Java nằm trong `Backend-Java/` và chạy mỗi module như một Spring Boot application độc lập:
+Java services live under `backend/`. The Maven reactor includes `shared`, `gateway`, `identity`, `premise`, `contract`, and `ticketandnotification`; `shared` is a reusable JAR, while the other modules are independent Spring Boot applications.
 
 | ASP.NET Core | Spring Boot |
 |---|---|
-| Entity Framework Core / `DbContext` | Spring Data JPA / Hibernate |
-| Repository interface | `JpaRepository` |
-| Controller / attribute routing | `@RestController` / `@RequestMapping` |
-| `IOptions` và appsettings | `application.properties` với biến môi trường |
-| StackExchange.Redis | `spring-boot-starter-data-redis` |
-| RabbitMQ.Client | `spring-boot-starter-amqp` |
-| MySql.EntityFrameworkCore | `mysql-connector-j` |
+| Application/use-case services | `@Service` application services |
+| Application and repository interfaces | Java interfaces injected through Spring |
+| EF Core `DbContext` and entity configuration | Spring Data JPA repositories and entity mapping |
+| Controller and presentation records | `@RestController` and request/response records |
+| `IOptions` and appsettings | `application.properties` and environment placeholders |
+| Hosted services | Spring scheduled/background services |
+| SignalR hub | WebSocket/realtime adapter |
 
-Hai module đã có entity JPA, composite key cho các bảng liên kết, repository và API CRUD nền:
+Keep HTTP binding and status mapping in presentation, use-case orchestration in application services, and persistence or external clients in infrastructure. A Spring module does not need to reproduce .NET folder names exactly; it should preserve the same boundaries and contracts using Spring conventions. Put only cross-module abstractions and helpers in `shared`.
 
-- `Premise`: `GET/POST/PUT/DELETE /api/premises`
-- `TicketAndNotification`: `GET/POST/PUT/DELETE /api/tickets` và `/api/notifications`
+The Java services retain the established API route casing and database table/column mappings. Examples include `/api/Premise`, `/api/contract` and `/api/Contract`, `/api/Ticket`, and `/api/Notification`. Module-specific ports, database settings, secrets, mail, and internal API keys are configured in each module's `src/main/resources/application.properties`; use that file as the source of truth for the environment-variable names.
 
-Connection string và thông tin hạ tầng không hardcode: dùng `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `REDIS_HOST`, `REDIS_PORT`, `RABBITMQ_HOST` và `RABBITMQ_PORT`. Test dùng H2 in-memory. `Shared` được đóng gói như thư viện JAR thường để các module có thể resolve enum dùng chung.
+Run the module tests and compile the full reactor from the repository root with:
 
-`Shared` hiện cung cấp structure dùng chung tương ứng với các nhóm ASP.NET `Interfaces`, `Logging`, `ModelHelper`, `Persistence` và `Validate`; chỉ chứa abstraction/helper nền tảng, không sở hữu nghiệp vụ của module. `Gateway` là ứng dụng Spring Boot mỏng, có actuator health, correlation-id filter và cấu hình URL service qua `PREMISE_URL`/`NOTIFICATION_URL`; route proxy thực tế sẽ được bổ sung khi chốt topology triển khai.
-
-Shared hiện đã có các contract tương đương `IBaseReadRepository`, `IBasePostRepository`, `IBaseAssociativeRepository` và `IUnitOfWork`; record dùng chung cho auth/cursor paging; `SharedGetApplyPagingRepository`; `ModelFieldGuard`; `SharedValidationMethods`; cùng logging abstraction `ILogPool`, `LogEntry`, `LogPool` và `LogExtensions`. Các module có thể dùng các abstraction này mà không đưa entity hoặc nghiệp vụ riêng vào Shared.
-
-### Identity
-
-`Backend-Java/Module/Identity` chuyển các bounded context chính của Identity:
-
-- `Models`: account, role, permission, user profile và ba bảng liên kết composite key.
-- `Infrastructure/Repository`: Spring Data repositories tương ứng với repository/DbContext của ASP.NET.
-- `Application/AccountService`: đăng ký, đăng nhập, BCrypt password, đổi mật khẩu, tra cứu theo email/trạng thái và kích hoạt/vô hiệu hóa tài khoản.
-- `Presentation/Controller`: giữ các route chính `/api/account`, `/api/authorization` và `/api/profile/profile`.
-- `Configuration`: policy password lấy từ environment, không hardcode secret.
-
-Các biến cấu hình Identity gồm `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `REDIS_HOST`, `REDIS_PORT`, cùng `IDENTITY_*` cho password policy. Spring Security crypto được dùng tương đương phần hash/verify password của C#; JWT/session issuance chưa được tự phát sinh vì source C# hiện chỉ cấu hình authentication/authorization middleware mà chưa có token provider.
+```powershell
+mvn -f backend/pom.xml test
+```

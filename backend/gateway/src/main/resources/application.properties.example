@@ -1,0 +1,12 @@
+# Example template. Copy to application.properties and supply credentials via environment variables.
+
+spring.application.name=gateway
+server.port=${GATEWAY_HTTPS_PORT:7002}
+server.ssl.certificate=${SERVER_SSL_CERTIFICATE:../../Frontend/.cert/localhost.pem}
+server.ssl.certificate-private-key=${SERVER_SSL_CERTIFICATE_PRIVATE_KEY:../../Frontend/.cert/localhost-key.pem}
+gateway.modules.identity=${MODULE_IDENTITY_URL:http://localhost:5143}
+gateway.modules.contract=${MODULE_CONTRACT_URL:http://localhost:5218}
+gateway.modules.premise=${MODULE_PREMISE_URL:http://localhost:5038}
+gateway.modules.ticket-notification=${MODULE_TICKET_NOTIFICATION_URL:http://localhost:5000}
+gateway.internal-api-key=${INTERNAL_GATEWAY_API_KEY}
+gateway.request-timeout-seconds=60

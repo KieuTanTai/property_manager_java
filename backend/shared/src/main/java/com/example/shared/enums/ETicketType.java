@@ -1,12 +1,8 @@
 package com.example.shared.enums;
 
-public enum ETicketType
-{
+public enum ETicketType {
     Review,
-
     Complaint,
-    
     Violation,
-
     Feedback
 }

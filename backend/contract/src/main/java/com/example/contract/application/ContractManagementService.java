@@ -1,0 +1,507 @@
+package com.example.contract.application;
+
+import com.example.contract.model.*;
+import com.example.contract.repository.*;
+import com.example.shared.enums.EReceiptPaymentMethod;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+@Service
+public class ContractManagementService implements ContractManagementUseCases {
+
+    private final ContractRepository contracts;
+    private final RegulationRepository regulations;
+    private final ViolationRepository violations;
+    private final InvoiceRepository invoices;
+    private final InvoiceDetailRepository details;
+    private final ReceiptRepository receipts;
+    private final ContactInfoRepository contacts;
+    private final ContractUseCases useCases;
+    private final ConsultationEmailSender emailSender;
+    private final PremiseSynchronizer premiseSynchronizer;
+
+    public ContractManagementService(
+            ContractRepository contracts,
+            RegulationRepository regulations,
+            ViolationRepository violations,
+            InvoiceRepository invoices,
+            InvoiceDetailRepository details,
+            ReceiptRepository receipts,
+            ContactInfoRepository contacts,
+            ContractUseCases useCases,
+            ConsultationEmailSender emailSender,
+            PremiseSynchronizer premiseSynchronizer) {
+        this.contracts = contracts;
+        this.regulations = regulations;
+        this.violations = violations;
+        this.invoices = invoices;
+        this.details = details;
+        this.receipts = receipts;
+        this.contacts = contacts;
+        this.useCases = useCases;
+        this.emailSender = emailSender;
+        this.premiseSynchronizer = premiseSynchronizer;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ContractModel> getContracts(UUID cursor, int pageSize, EContractStatus status) {
+        PageRequest page = pageRequest(pageSize, "contractId");
+        if (status == null) {
+            return cursor == null
+                    ? contracts.findAll(page).getContent()
+                    : contracts.findByContractIdLessThan(cursor, page);
+        }
+        return cursor == null
+                ? contracts.findByContractStatus(status, page)
+                : contracts.findByContractStatusAndContractIdLessThan(status, cursor, page);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<ContractModel> getContract(UUID id) {
+        return contracts.findById(id);
+    }
+
+    @Override
+    @Transactional
+    public ContractModel createContract(ContractModel contract, List<UUID> regulationIds) {
+        requireNonEmptyId(contract.getContractAccountId(), "Account id is required");
+        if (contract.getContractPremiseReturnDate() == null
+                || !contract.getContractPremiseReturnDate().isAfter(LocalDateTime.now())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Premise return date must be in the future");
+        }
+        ContractModel saved = contracts.save(contract);
+        List<RegulationModel> selected = findRegulations(regulationIds, true);
+        saved.setContractRegulations(selected);
+        return contracts.save(saved);
+    }
+
+    @Override
+    @Transactional
+    public ContractModel updateContract(
+            UUID id, UUID accountId, BigDecimal deposit, BigDecimal rentalPrice,
+            LocalDateTime premiseReturnDate, EContractStatus requestedStatus,
+            LocalDateTime terminationDate, List<UUID> regulationIds) {
+        requireNonEmptyId(accountId, "Account id is required");
+        if (premiseReturnDate == null || !premiseReturnDate.isAfter(LocalDateTime.now())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Premise return date must be in the future");
+        }
+        ContractModel contract = getContractOrThrow(id);
+        EContractStatus targetStatus = requestedStatus == null ? contract.getContractStatus() : requestedStatus;
+        if (contract.getContractTerminationDate() != null
+                || !isAllowedTransition(contract.getContractStatus(), targetStatus)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Contract status transition is not allowed");
+        }
+        contract.update(accountId, deposit, rentalPrice, premiseReturnDate, targetStatus, terminationDate);
+        if (regulationIds != null) {
+            contract.setContractRegulations(findRegulations(regulationIds, false));
+        }
+        return contracts.save(contract);
+    }
+
+    @Override
+    public ContractModel terminateContract(UUID id, LocalDateTime terminationDate) {
+        ContractModel contract = getContractOrThrow(id);
+        if (terminationDate.isBefore(LocalDateTime.now(ZoneOffset.UTC))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Termination date cannot be in the past");
+        }
+        if (contract.getContractTerminationDate() != null
+                || contract.getContractStatus() == EContractStatus.TERMINATED
+                || contract.getContractStatus() == EContractStatus.EXPIRED
+                || contract.getContractStatus() == EContractStatus.CANCELED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Contract is already ended");
+        }
+        contract.terminate(terminationDate);
+        ContractModel saved = contracts.save(contract);
+        try {
+            premiseSynchronizer.releasePremises(id);
+        } catch (RuntimeException exception) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "Contract ended; premise synchronization will retry",
+                    exception);
+        }
+        return saved;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<RegulationModel> getRegulations(UUID cursor, int pageSize, Boolean active) {
+        PageRequest page = pageRequest(pageSize, "regulationId");
+        if (active == null) {
+            return cursor == null
+                    ? regulations.findAll(page).getContent()
+                    : regulations.findByRegulationIdLessThan(cursor, page);
+        }
+        return cursor == null
+                ? regulations.findByRegulationIsActive(active, page)
+                : regulations.findByRegulationIsActiveAndRegulationIdLessThan(active, cursor, page);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public RegulationModel getRegulation(UUID id) {
+        return regulations.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public RegulationModel getRegulationByName(String name) {
+        return regulations.findByRegulationNameIgnoreCase(name.trim())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Regulation not found"));
+    }
+
+    @Override
+    public RegulationModel createRegulation(RegulationModel regulation) {
+        return regulations.save(regulation);
+    }
+
+    @Override
+    @Transactional
+    public RegulationModel updateRegulation(UUID id, RegulationModel changes) {
+        RegulationModel regulation = getRegulation(id);
+        regulation.update(
+                changes.getRegulationName(),
+                changes.getRegulationDescription(),
+                changes.getRegulationFineAmount(),
+                changes.isRegulationIsActive());
+        return regulations.save(regulation);
+    }
+
+    @Override
+    @Transactional
+    public void deactivateRegulation(UUID id) {
+        RegulationModel regulation = getRegulation(id);
+        regulation.deactivate();
+        regulations.save(regulation);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ContractViolationModel> getViolations(UUID cursor, int pageSize) {
+        PageRequest page = pageRequest(pageSize, "violationId");
+        return cursor == null
+                ? violations.findAll(page).getContent()
+                : violations.findByViolationIdLessThan(cursor, page);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ContractViolationModel getViolation(UUID id) {
+        return violations.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+    }
+
+    @Override
+    public ContractViolationModel createViolation(ContractViolationModel violation) {
+        return useCases.addViolation(violation);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ContractViolationModel> getViolationsByContract(UUID contractId) {
+        return violations.findByContractId(contractId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ContractViolationModel> getViolationsByContent(String content, UUID cursor, int pageSize) {
+        PageRequest page = pageRequest(pageSize, "violationId");
+        return cursor == null
+                ? violations.findByViolationContentContainingIgnoreCase(content, page)
+                : violations.findByViolationContentContainingIgnoreCaseAndViolationIdLessThan(content, cursor, page);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ContractViolationModel> getViolationsByDateRange(
+            LocalDateTime from, LocalDateTime to, UUID cursor, int pageSize) {
+        if (from.isAfter(to)) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "minViolationDate must not be after maxViolationDate");
+        }
+        PageRequest page = pageRequest(pageSize, "violationId");
+        return cursor == null
+                ? violations.findByViolationDateBetween(from, to, page)
+                : violations.findByViolationDateBetweenAndViolationIdLessThan(from, to, cursor, page);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ContractViolationModel> getViolationsByStatus(boolean resolved, UUID cursor, int pageSize) {
+        PageRequest page = pageRequest(pageSize, "violationId");
+        return cursor == null
+                ? violations.findByViolationIsResolved(resolved, page)
+                : violations.findByViolationIsResolvedAndViolationIdLessThan(resolved, cursor, page);
+    }
+
+    @Override
+    @Transactional
+    public ContractViolationModel updateViolation(
+            UUID id, UUID contractId, String content, BigDecimal penalty,
+            LocalDateTime violationDate, LocalDateTime dueDate, boolean resolved) {
+        ContractViolationModel violation = getViolation(id);
+        if (!contracts.existsById(contractId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Contract not found");
+        }
+        violation.update(
+                contractId,
+                content,
+                penalty,
+                violationDate == null ? violation.getViolationDate() : violationDate,
+                dueDate == null ? violation.getViolationDueDate() : dueDate,
+                resolved);
+        return useCases.updateViolation(violation);
+    }
+
+    @Override
+    public void deleteViolation(UUID id) {
+        violations.deleteById(id);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<MonthlyInvoiceModel> getInvoices(UUID cursor, int pageSize, EInvoiceStatus status) {
+        PageRequest page = pageRequest(pageSize, "invoiceId");
+        if (status == null) {
+            return cursor == null
+                    ? invoices.findAll(page).getContent()
+                    : invoices.findByInvoiceIdLessThan(cursor, page);
+        }
+        return cursor == null
+                ? invoices.findByInvoiceStatus(status, page)
+                : invoices.findByInvoiceStatusAndInvoiceIdLessThan(status, cursor, page);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public MonthlyInvoiceModel getInvoice(UUID id) {
+        return invoices.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+    }
+
+    @Override
+    public MonthlyInvoiceModel createInvoice(MonthlyInvoiceModel invoice, List<InvoiceDetailModel> invoiceDetails) {
+        return useCases.addInvoice(invoice, invoiceDetails);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<MonthlyInvoiceModel> getInvoicesByContract(UUID contractId) {
+        return invoices.findByInvoiceContractId(contractId);
+    }
+
+    @Override
+    @Transactional
+    public MonthlyInvoiceModel updateInvoice(
+            UUID id, UUID contractId, LocalDateTime paymentDate, LocalDateTime dueDate,
+            BigDecimal totalAmount, EInvoiceStatus status, List<InvoiceDetailModel> invoiceDetails) {
+        MonthlyInvoiceModel invoice = getInvoice(id);
+        invoice.update(contractId, paymentDate, dueDate, totalAmount,
+                status == null ? invoice.getInvoiceStatus() : status);
+        return useCases.updateInvoice(invoice, invoiceDetails);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<InvoiceDetailModel> getInvoiceDetails(UUID invoiceId) {
+        return details.findByInvoiceDetailInvoiceId(invoiceId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ReceiptModel> getReceipts() {
+        return receipts.findAll();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ReceiptModel getReceipt(UUID id) {
+        return receipts.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ReceiptModel getReceiptByInvoice(UUID invoiceId) {
+        return receipts.findByReceiptInvoiceId(invoiceId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+    }
+
+    @Override
+    public ReceiptModel createReceipt(ReceiptModel receipt) {
+        return useCases.addReceipt(receipt);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean receiptExists(UUID id) {
+        return receipts.existsById(id);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ReceiptModel> getReceiptsByIds(List<UUID> ids) {
+        return receipts.findByReceiptIdIn(ids);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ReceiptModel> getReceiptsByAccount(UUID accountId) {
+        return receipts.findByReceiptCreatedByAccountId(accountId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ReceiptModel> getReceiptsByPaymentMethod(EReceiptPaymentMethod paymentMethod) {
+        return receipts.findByReceiptPaymentMethod(paymentMethod);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ReceiptModel> getReceiptsByPaymentDate(LocalDate date, UUID cursor, int pageSize) {
+        PageRequest page = PageRequest.of(
+                0,
+                validatedPageSize(pageSize) + 1,
+                Sort.by(Sort.Direction.DESC, "receiptPaymentDate")
+                        .and(Sort.by(Sort.Direction.DESC, "receiptId")));
+        LocalDateTime from = date.atStartOfDay();
+        LocalDateTime until = date.plusDays(1).atStartOfDay();
+        return cursor == null
+                ? receipts.findByReceiptPaymentDateGreaterThanEqualAndReceiptPaymentDateLessThan(from, until, page)
+                : receipts.findByReceiptPaymentDateGreaterThanEqualAndReceiptPaymentDateLessThanAndReceiptIdLessThan(
+                        from, until, cursor, page);
+    }
+
+    @Override
+    @Transactional
+    public ReceiptModel updateReceipt(
+            UUID receiptId, UUID invoiceId, LocalDateTime paymentDate,
+            BigDecimal amount, String transactionInfo) {
+        ReceiptModel receipt = getReceipt(receiptId);
+        if (!receipt.getReceiptInvoiceId().equals(invoiceId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Receipt does not belong to invoice");
+        }
+        receipt.update(paymentDate, amount, transactionInfo);
+        return useCases.updateReceipt(receipt);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ContactInfoModel> getContacts() {
+        return contacts.findAll();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ContactInfoModel getContact(UUID id) {
+        return contacts.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+    }
+
+    @Override
+    public ContactInfoModel createContact(ContactInfoModel contact) {
+        return contacts.save(contact);
+    }
+
+    @Override
+    @Transactional
+    public ContactInfoModel updateContact(UUID id, ContactInfoModel changes) {
+        ContactInfoModel contact = getContact(id);
+        contact.update(
+                changes.getContactInfoEmail(),
+                changes.getContactInfoPhone(),
+                changes.getContactInfoAddress(),
+                changes.getContactSocialLink());
+        return contacts.save(contact);
+    }
+
+    @Override
+    public void deleteContact(UUID id) {
+        contacts.deleteById(id);
+    }
+
+    @Override
+    public String sendConsultation(
+            String name, String phone, String senderEmail, String premiseName, String message) {
+        String safeName = name.replace('\r', ' ').replace('\n', ' ').trim();
+        String premise = premiseName == null || premiseName.isBlank() ? "Chưa chọn" : premiseName.trim();
+        String body = "Yêu cầu tư vấn mới từ website ManagerSpace\n\nHọ tên: " + safeName
+                + "\nSố điện thoại: " + phone.trim()
+                + "\nEmail: " + senderEmail.trim()
+                + "\nMặt bằng quan tâm: " + premise
+                + "\nNội dung: " + (message == null || message.isBlank()
+                        ? "Vui lòng liên hệ tư vấn." : message.trim());
+        return emailSender.send(
+                senderEmail.trim(),
+                "Yêu cầu tư vấn mặt bằng - " + safeName,
+                body);
+    }
+
+    private List<RegulationModel> findRegulations(List<UUID> ids, boolean useAllWhenEmpty) {
+        if (ids == null || (useAllWhenEmpty && ids.isEmpty())) {
+            return regulations.findAll();
+        }
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> uniqueIds = ids.stream().distinct().toList();
+        List<RegulationModel> selected = regulations.findAllById(new HashSet<>(uniqueIds));
+        if (selected.size() != uniqueIds.size()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "One or more regulation ids were not found");
+        }
+        return selected;
+    }
+
+    private ContractModel getContractOrThrow(UUID id) {
+        return contracts.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Contract not found"));
+    }
+
+    private boolean isAllowedTransition(EContractStatus current, EContractStatus next) {
+        return switch (current) {
+            case SIGNED -> next == EContractStatus.SIGNED;
+            case PENDING_APPROVAL -> next == EContractStatus.PENDING_APPROVAL
+                    || next == EContractStatus.PENDING_SIGNATURE || next == EContractStatus.CANCELED;
+            case PENDING_SIGNATURE -> next == EContractStatus.PENDING_SIGNATURE
+                    || next == EContractStatus.SIGNED || next == EContractStatus.CANCELED;
+            case CANCELED, EXPIRED, TERMINATED -> false;
+        };
+    }
+
+    private void requireNonEmptyId(UUID id, String message) {
+        if (id == null || new UUID(0, 0).equals(id)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+        }
+    }
+
+    private PageRequest pageRequest(int pageSize, String sortProperty) {
+        return PageRequest.of(
+                0,
+                validatedPageSize(pageSize) + 1,
+                Sort.by(Sort.Direction.DESC, sortProperty));
+    }
+
+    private int validatedPageSize(int pageSize) {
+        if (pageSize < 1 || pageSize > 100) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "pageSize must be between 1 and 100");
+        }
+        return pageSize;
+    }
+}

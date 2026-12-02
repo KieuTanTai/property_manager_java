@@ -1,16 +1,10 @@
 package com.example.shared.enums;
 
-public enum EContractStatus
-{
-    PendingApproval,
-    
-    PendingSignature,
-
-    Cancelled,
-
-    Expired,
-
-    Signed,
-
-    Terminated
+public enum EContractStatus {
+    PENDING_APPROVAL,
+    PENDING_SIGNATURE,
+    CANCELLED,
+    EXPIRED,
+    SIGNED,
+    TERMINATED
 }

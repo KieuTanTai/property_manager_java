@@ -9,7 +9,8 @@ public record RecordAuthResponse(
         String email,
         boolean isActive,
         List<String> roleCodes,
-        List<String> permissionCodes,
+        List<String> rolePermissionCodes,
+        List<String> additionalPermissionCodes,
         LocalDateTime accountCreatedAt,
         LocalDateTime accountUpdatedAt) {
 }

@@ -1,0 +1,15 @@
+# Example template. Copy to application.properties and supply credentials via environment variables.
+
+spring.application.name=ticketandnotification
+server.port=${TICKET_NOTIFICATION_HTTPS_PORT:7092}
+server.ssl.certificate=${SERVER_SSL_CERTIFICATE:../../Frontend/.cert/localhost.pem}
+server.ssl.certificate-private-key=${SERVER_SSL_CERTIFICATE_PRIVATE_KEY:../../Frontend/.cert/localhost-key.pem}
+spring.datasource.url=${TICKET_NOTIFICATION_DATABASE_URL:jdbc:mariadb://localhost:3306/ms_identity_test}
+spring.datasource.username=${TICKET_NOTIFICATION_DATABASE_USERNAME:root}
+spring.datasource.password=${TICKET_NOTIFICATION_DATABASE_PASSWORD}
+spring.datasource.driver-class-name=org.mariadb.jdbc.Driver
+spring.docker.compose.enabled=${SPRING_DOCKER_COMPOSE_ENABLED:false}
+spring.jpa.hibernate.ddl-auto=validate
+spring.jpa.open-in-view=false
+spring.jpa.properties.hibernate.jdbc.time_zone=UTC
+internal-api.key=${INTERNAL_GATEWAY_API_KEY}

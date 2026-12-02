@@ -1,0 +1,22 @@
+# Example template. Copy to application.properties and supply credentials via environment variables.
+
+spring.application.name=contract
+server.port=${CONTRACT_HTTPS_PORT:7255}
+server.ssl.certificate=${SERVER_SSL_CERTIFICATE:../../Frontend/.cert/localhost.pem}
+server.ssl.certificate-private-key=${SERVER_SSL_CERTIFICATE_PRIVATE_KEY:../../Frontend/.cert/localhost-key.pem}
+spring.datasource.url=${CONTRACT_DATABASE_URL:jdbc:mariadb://localhost:3306/ms_identity_test}
+spring.datasource.username=${CONTRACT_DATABASE_USERNAME:root}
+spring.datasource.password=${CONTRACT_DATABASE_PASSWORD}
+spring.datasource.driver-class-name=org.mariadb.jdbc.Driver
+spring.docker.compose.enabled=${SPRING_DOCKER_COMPOSE_ENABLED:false}
+spring.jpa.hibernate.ddl-auto=validate
+spring.jpa.open-in-view=false
+spring.mail.host=${CONTRACT_SMTP_HOST:smtp.gmail.com}
+spring.mail.port=${CONTRACT_SMTP_PORT:587}
+spring.mail.username=${CONTRACT_SMTP_USERNAME:}
+spring.mail.password=${CONTRACT_SMTP_PASSWORD}
+spring.mail.properties.mail.smtp.auth=true
+spring.mail.properties.mail.smtp.starttls.enable=${CONTRACT_SMTP_STARTTLS_ENABLE:true}
+spring.mail.properties.mail.smtp.ssl.enable=${CONTRACT_SMTP_SSL_ENABLE:false}
+module-urls.premise=${PREMISE_BASE_URL:http://localhost:5038}
+internal-api.key=${INTERNAL_API_KEY}
