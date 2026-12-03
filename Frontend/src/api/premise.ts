@@ -1,5 +1,6 @@
 import {
     type BusinessTypeModel,
+    type EPremiseStatus,
     type LocationModel,
     type PremiseMediaModel,
     type PremiseModel,
@@ -7,13 +8,15 @@ import {
 } from "@/components/premises/types"
 import {compressImageToDataUrl} from "@/utils/compressImage"
 import {createApiHeaders} from "@/api/authHeaders"
+import {apiErrorMessage, networkErrorMessage} from "@/api/apiError"
 
-const apiBase = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "")
+const apiBase = (import.meta.env.VITE_IDENTITY_API_BASE_URL || "/api").replace(/\/$/, "")
 
 export type PremiseRequest = {
     premiseName: string
+    premiseBasePrice: number
     premiseLocationId: string
-    premiseStatus: "Available" | "Reserved" | "Rented" | "Maintenance"
+    premiseStatus: EPremiseStatus
     premisePosition: number
     premiseFloor: number
     premiseArea: string
@@ -44,7 +47,7 @@ export type PublicPremise = {
     floor: number
     position: number
     area: string
-    status: "available" | "reserved" | "rented" | "maintenance"
+    status: "available" | "reserved" | "pending" | "rented" | "maintenance" | "deleted"
     locationId: string
     location: string
     description: string
@@ -54,6 +57,7 @@ export type PublicPremise = {
     leasableArea?: string
     storeCount?: string
     parkingCapacity?: string
+    basePrice: number
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -62,21 +66,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         const headers = createApiHeaders(init?.headers)
         if (init?.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json")
         response = await fetch(`${apiBase}${path}`, {...init, headers})
-        console.log(`response: ${response}`)
     } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") throw error
-        throw new Error(`Không thể kết nối Premise API tại ${apiBase}. Kiểm tra backend và HTTPS.`)
+        throw new Error(networkErrorMessage("Premise API"))
     }
 
     if (!response.ok) {
         const body = await response.text()
-        let detail = body
-        try {
-            const problem = JSON.parse(body) as { detail?: string; message?: string; title?: string }
-            detail = problem.detail || problem.message || problem.title || body
-        } catch {
-            // ASP.NET có thể trả lỗi dạng plain text.
-        }
+        const detail = apiErrorMessage(response.status, body, "Premise request failed.")
         if (response.status === 404 && /no (premises|locations|products) found/i.test(detail)) {
             return [] as T
         }
@@ -92,8 +89,9 @@ export const premiseApi = {
             request<Array<{
                 premiseId: string
                 premiseName: string
+                premiseBasePrice: number
                 premiseLocationId: string
-                premiseStatus: "Available" | "Reserved" | "Rented" | "Maintenance"
+                premiseStatus: EPremiseStatus
                 premisePosition: number
                 premiseFloor: number
                 premiseArea: string
@@ -117,6 +115,7 @@ export const premiseApi = {
         return premises.map((premise) => ({
             id: premise.premiseId,
             name: premise.premiseName,
+            basePrice: premise.premiseBasePrice,
             floor: premise.premiseFloor,
             position: premise.premisePosition,
             area: premise.premiseArea,
@@ -126,6 +125,9 @@ export const premiseApi = {
             description: premise.premiseDescription ?? "",
             media: mediaMap.get(premise.premiseId) ?? [],
         }))
+    },
+    premisesByContract(contractId: string, signal?: AbortSignal) {
+        return request<Array<Pick<PremiseModel, "premiseId" | "premiseName" | "premiseBasePrice" | "premiseStatus" | "premiseArea" | "premiseFloor" | "premisePosition">>>(`/Premise/by-contract/${encodeURIComponent(contractId)}`, {signal})
     },
     getPremise(signal?: AbortSignal) {
         return request<PremiseModel[]>("/Premise", {signal})

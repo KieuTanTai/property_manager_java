@@ -46,8 +46,11 @@ public class JwtService implements IJwtTokenService, IJwtAccessTokenValidator {
             SigningKey key = rotateIfRequired(now);
             Map<String, Object> header = Map.of("alg", "RS256", "typ", "JWT", "kid", key.id());
             List<String> roles = account.getRoles().stream().map(r -> r.getCode()).toList();
-            List<String> rolePermissions = account.getRoles().stream().flatMap(r -> r.getPermissions().stream()).map(p -> p.getCode()).distinct().toList();
-            List<String> extra = account.getAdditionalPermissions().stream().map(p -> p.getCode()).distinct().toList();
+            List<String> rolePermissions = account.getRoles().stream()
+                    .flatMap(r -> r.getPermissions().stream())
+                    .map(p -> p.getCode())
+                    .toList();
+            List<String> extra = account.getAdditionalPermissions().stream().map(p -> p.getCode()).toList();
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("iss", issuer);
             body.put("aud", audience);
@@ -57,7 +60,11 @@ public class JwtService implements IJwtTokenService, IJwtAccessTokenValidator {
             body.put("exp", now.plusSeconds(expirationHours * 3600L).getEpochSecond());
             body.put("version", version);
             body.put("roles", roles);
-            body.put("permissions", java.util.stream.Stream.concat(rolePermissions.stream(), extra.stream()).distinct().toList());
+            Set<String> seenPermissions = new HashSet<>();
+            List<String> permissions = java.util.stream.Stream.concat(rolePermissions.stream(), extra.stream())
+                    .filter(permission -> seenPermissions.add(permission.toLowerCase(Locale.ROOT)))
+                    .toList();
+            body.put("permissions", permissions);
             String unsigned = encode(mapper.writeValueAsBytes(header)) + "." + encode(mapper.writeValueAsBytes(body));
             Signature signer = Signature.getInstance("SHA256withRSA");
             signer.initSign(key.pair().getPrivate());
@@ -71,23 +78,36 @@ public class JwtService implements IJwtTokenService, IJwtAccessTokenValidator {
     @Override
     public boolean isValid(String token) {
         try {
+            if (token == null || token.isBlank()) {
+                return false;
+            }
             String[] parts = token.split("\\.");
             if (parts.length != 3) {
                 return false;
             }
             Map<?, ?> header = mapper.readValue(Base64.getUrlDecoder().decode(parts[0]), Map.class);
             Map<?, ?> claims = mapper.readValue(Base64.getUrlDecoder().decode(parts[1]), Map.class);
+            Object suppliedKeyId = header.get("kid");
+            if (!(suppliedKeyId instanceof String keyId) || keyId.isBlank()
+                    || !"RS256".equals(header.get("alg"))) {
+                return false;
+            }
             SigningKey key = rotateIfRequired(Instant.now());
-            String keyId = String.valueOf(header.get("kid"));
             key = keys.get(keyId);
-            if (!"RS256".equals(header.get("alg")) || key == null || key.verifyUntil().isBefore(Instant.now())) {
+            Instant now = Instant.now();
+            if (key == null || !key.verifyUntil().isAfter(now)) {
                 return false;
             }
             if (!issuer.equals(claims.get("iss")) || !audienceMatches(claims.get("aud"))) {
                 return false;
             }
             Object exp = claims.get("exp");
-            if (!(exp instanceof Number n) || Instant.now().getEpochSecond() >= n.longValue() + 60) {
+            if (!(exp instanceof Number n) || now.getEpochSecond() >= n.longValue() + 60) {
+                return false;
+            }
+            Object notBefore = claims.get("nbf");
+            if (notBefore != null
+                    && (!(notBefore instanceof Number nbf) || now.getEpochSecond() + 60 < nbf.longValue())) {
                 return false;
             }
             Signature verifier = Signature.getInstance("SHA256withRSA");

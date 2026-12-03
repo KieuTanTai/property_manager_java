@@ -4,7 +4,9 @@ import com.example.identity.interfaces.IMappingHelper;
 import com.example.identity.interfaces.application.IUserProfileApplication;
 import com.example.identity.models.profile.UserProfileModel;
 import com.example.identity.presentation.record.profile.RecordProfileResponse;
+import com.example.identity.security.AuthenticatedGatewayRequest;
 import com.example.shared.model.helper.ImageDataUriGuard;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import java.time.LocalDate;
@@ -16,10 +18,13 @@ public class ProfileController {
 
     private final IUserProfileApplication profiles;
     private final IMappingHelper mapper;
+    private final AuthenticatedGatewayRequest authenticatedGatewayRequest;
 
-    public ProfileController(IUserProfileApplication profiles, IMappingHelper mapper) {
+    public ProfileController(IUserProfileApplication profiles, IMappingHelper mapper,
+            AuthenticatedGatewayRequest authenticatedGatewayRequest) {
         this.profiles = profiles;
         this.mapper = mapper;
+        this.authenticatedGatewayRequest = authenticatedGatewayRequest;
     }
 
     @GetMapping
@@ -37,7 +42,10 @@ public class ProfileController {
     }
 
     @PostMapping("/create")
-    public ResponseEntity<?> create(@RequestBody CreateProfileRequest request) {
+    public ResponseEntity<?> create(@RequestBody CreateProfileRequest request, HttpServletRequest httpRequest) {
+        if (!canManageProfile(httpRequest, request.accountId())) {
+            return bad("You are not authorized to create a profile for this account.");
+        }
         if (request.accountId() == null || request.identityCode() == null || !request.identityCode().matches("\\d{12}")) {
             return bad("A valid account id and 12-digit identity code are required.");
         }
@@ -49,7 +57,10 @@ public class ProfileController {
     }
 
     @PutMapping("/update")
-    public ResponseEntity<?> update(@RequestBody UpdateProfileRequest request) {
+    public ResponseEntity<?> update(@RequestBody UpdateProfileRequest request, HttpServletRequest httpRequest) {
+        if (!canManageProfile(httpRequest, request.accountId())) {
+            return bad("You are not authorized to update this profile.");
+        }
         if (request.identityCode() == null || !request.identityCode().matches("\\d{12}") || request.accountId() == null) {
             return bad("A valid identity code and account id are required.");
         }
@@ -76,6 +87,14 @@ public class ProfileController {
 
     private static boolean max(String value, int length) {
         return value != null && value.length() > length;
+    }
+
+    private boolean canManageProfile(HttpServletRequest request, UUID targetAccountId) {
+        return targetAccountId != null
+                && authenticatedGatewayRequest.resolve(request)
+                        .map(identity -> identity.accountId().equals(targetAccountId)
+                                || identity.roles().contains("ADMIN"))
+                        .orElse(false);
     }
 
     private static boolean validGender(String gender) {

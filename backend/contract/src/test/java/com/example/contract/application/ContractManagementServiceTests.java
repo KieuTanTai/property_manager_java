@@ -8,6 +8,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.springframework.http.HttpStatus;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
@@ -78,6 +79,46 @@ class ContractManagementServiceTests {
                 ResponseStatusException.class,
                 () -> service.getContracts(null, 101, null));
         verifyNoInteractions(contracts);
+    }
+
+    @Test
+    void creatingContractAssignsPremisesAndUsesTheirTotalRentalPrice() {
+        UUID contractId = UUID.randomUUID();
+        UUID premiseId = UUID.randomUUID();
+        ContractModel contract = new ContractModel(
+                UUID.randomUUID(), BigDecimal.TEN, BigDecimal.ONE, LocalDateTime.now().plusDays(10));
+        ReflectionTestUtils.setField(contract, "contractId", contractId);
+        when(contracts.save(contract)).thenReturn(contract);
+        when(regulations.findAll()).thenReturn(List.of());
+        when(premiseSynchronizer.assignPremises(contractId, List.of(premiseId)))
+                .thenReturn(new BigDecimal("125.50"));
+
+        ContractModel created = service.createContract(contract, null, List.of(premiseId));
+
+        assertSame(contract, created);
+        assertEquals(new BigDecimal("125.50"), created.getContractRentalPrice());
+        verify(contracts, times(3)).save(contract);
+    }
+
+    @Test
+    void changingContractStatusSynchronizesPremiseStatus() {
+        UUID contractId = UUID.randomUUID();
+        ContractModel contract = new ContractModel(
+                UUID.randomUUID(), BigDecimal.TEN, BigDecimal.TEN, LocalDateTime.now().plusDays(10));
+        when(contracts.findById(contractId)).thenReturn(Optional.of(contract));
+        when(contracts.save(contract)).thenReturn(contract);
+
+        service.updateContract(
+                contractId,
+                contract.getContractAccountId(),
+                contract.getContractDeposit(),
+                contract.getContractRentalPrice(),
+                contract.getContractPremiseReturnDate(),
+                EContractStatus.PENDING_SIGNATURE,
+                null,
+                null);
+
+        verify(premiseSynchronizer).setPremisesStatus(contractId, "Pending");
     }
 
     @Test

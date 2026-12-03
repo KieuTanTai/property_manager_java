@@ -10,6 +10,7 @@ public interface IAccountRepository {
     boolean existsByEmailIgnoreCase(String email);
 
     Optional<AccountModel> findByEmailIgnoreCase(String email);
+    Optional<AccountModel> findByGoogleId(String googleId);
 
     Optional<AccountModel> findById(UUID id);
 

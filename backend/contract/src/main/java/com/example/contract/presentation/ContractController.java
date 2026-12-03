@@ -69,7 +69,8 @@ public class ContractController {
                 request.deposit(),
                 request.rentalPrice(),
                 request.premiseReturnDate());
-        ContractModel saved = contractUseCases.createContract(contract, request.regulationIds());
+        ContractModel saved = contractUseCases.createContract(
+                contract, request.regulationIds(), request.premiseIds());
         return ResponseEntity.status(HttpStatus.CREATED).body(ContractApiMapper.from(saved));
     }
 

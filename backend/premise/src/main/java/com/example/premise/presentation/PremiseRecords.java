@@ -10,6 +10,10 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.NotEmpty;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -56,10 +60,14 @@ public final class PremiseRecords {
             int premiseFloor,
             @NotBlank @Size(max = 10) @Pattern(regexp = "^[0-9]+(?:\\.[0-9]+)?$")
                     String premiseArea,
-            @Size(max = 100) String premiseDescription) {
+            @Size(max = 100) String premiseDescription,
+            @NotNull @DecimalMin("0.00") @Digits(integer = 16, fraction = 2) BigDecimal premiseBasePrice) {
         public PremiseRequest {
             if (premiseStatus == null) {
                 premiseStatus = "Reserved";
+            }
+            if (premiseBasePrice == null) {
+                premiseBasePrice = BigDecimal.ZERO;
             }
         }
     }
@@ -67,13 +75,21 @@ public final class PremiseRecords {
     public record PremiseResponse(
             UUID premiseId, String premiseName, UUID premiseLocationId, String premiseStatus,
             int premisePosition, int premiseFloor, String premiseArea, String premiseDescription,
-            LocalDateTime premiseCreatedAt, LocalDateTime premiseUpdatedAt) {
+            BigDecimal premiseBasePrice, LocalDateTime premiseCreatedAt, LocalDateTime premiseUpdatedAt) {
         public static PremiseResponse from(PremiseModel premise) {
             return new PremiseResponse(premise.getPremiseId(), premise.getPremiseName(),
                     premise.getPremiseLocationId(), premise.getPremiseStatus().toValue(), premise.getPremisePosition(),
                     premise.getPremiseFloor(), premise.getPremiseArea(), premise.getPremiseDescription(),
+                    premise.getPremiseBasePrice(),
                     premise.getPremiseCreatedAt(), premise.getPremiseUpdatedAt());
         }
+    }
+
+    public record ContractPremiseSyncRequest(
+            @NotNull UUID contractId, @NotEmpty List<@NotNull UUID> premiseIds) {
+    }
+
+    public record ContractPremiseSyncResponse(BigDecimal totalBasePrice) {
     }
 
     public record CursorPage<T>(List<T> items, UUID nextCursor, boolean isHasMore) {

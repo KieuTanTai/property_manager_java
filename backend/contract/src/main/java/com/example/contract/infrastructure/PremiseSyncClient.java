@@ -5,6 +5,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
+import java.math.BigDecimal;
+import java.util.List;
 import java.util.UUID;
 
 @Component
@@ -19,10 +21,44 @@ public class PremiseSyncClient implements PremiseSynchronizer {
     }
 
     @Override
+    public BigDecimal assignPremises(UUID contractId, List<UUID> premiseIds) {
+        requireApiKey();
+        return client.post()
+                .uri("/api/Premise/rental-sync")
+                .header("X-Internal-Api-Key", apiKey)
+                .body(new PremiseAssignment(contractId, premiseIds))
+                .retrieve()
+                .body(PremiseSyncResult.class)
+                .totalBasePrice();
+    }
+
+    @Override
+    public void setPremisesStatus(UUID contractId, String status) {
+        requireApiKey();
+        client.put()
+                .uri("/api/Premise/rental-sync/{contractId}/{status}", contractId, status)
+                .header("X-Internal-Api-Key", apiKey)
+                .retrieve()
+                .toBodilessEntity();
+    }
+
+    @Override
     public void releasePremises(UUID contractId) {
+        requireApiKey();
+        client.delete()
+                .uri("/api/Premise/rental-sync/{id}", contractId)
+                .header("X-Internal-Api-Key", apiKey)
+                .retrieve()
+                .toBodilessEntity();
+    }
+
+    private void requireApiKey() {
         if (apiKey.isBlank()) {
             throw new IllegalStateException("Configure internal-api.key for premise synchronization");
-        
-        }client.delete().uri("/api/Premise/rental-sync/{id}", contractId).header("X-Internal-Api-Key", apiKey).retrieve().toBodilessEntity();
+        }
     }
+
+    private record PremiseAssignment(UUID contractId, List<UUID> premiseIds) {}
+
+    private record PremiseSyncResult(BigDecimal totalBasePrice) {}
 }

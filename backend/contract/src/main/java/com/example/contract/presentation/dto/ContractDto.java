@@ -1,7 +1,5 @@
 package com.example.contract.presentation.dto;
 
-import com.example.contract.model.EContractStatus;
-
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -13,7 +11,7 @@ public record ContractDto(
         BigDecimal contractDeposit,
         BigDecimal contractRentalPrice,
         LocalDateTime contractPremiseReturnDate,
-        EContractStatus contractStatus,
+        String contractStatus,
         LocalDateTime contractTerminationDate,
         LocalDateTime contractCreatedAt,
         LocalDateTime contractUpdatedAt,

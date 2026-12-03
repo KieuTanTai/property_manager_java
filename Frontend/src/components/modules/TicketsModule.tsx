@@ -24,6 +24,7 @@ import {
 import {ImageAttachments} from "./ImageAttachments"
 import {hasRole} from "@/utils/authorization"
 import {getSessionAccessToken} from "@/api/authHeaders"
+import {apiErrorMessage} from "@/api/apiError"
 import {HubConnectionBuilder, HttpTransportType, LogLevel} from "@microsoft/signalr"
 
 const button = "rounded-lg px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50"
@@ -160,8 +161,8 @@ export function TicketsModule({
         const connection = new HubConnectionBuilder()
             .withUrl("/hubs/notifications", {
                 accessTokenFactory: () => getSessionAccessToken() ?? "",
-                skipNegotiation: true,
                 transport: HttpTransportType.WebSockets,
+                skipNegotiation: true,
             })
             .withAutomaticReconnect()
             .configureLogging(LogLevel.Warning)
@@ -185,7 +186,7 @@ export function TicketsModule({
 
         void connection.start().catch((cause: unknown) => {
             if (disposed) return
-            const detail = cause instanceof Error ? cause.message : "Không thể kết nối SignalR."
+            const detail = apiErrorMessage(503, cause instanceof Error ? cause.message : "", "Không thể kết nối thông báo thời gian thực.")
             setNotificationLoadError(detail)
         })
 
@@ -485,7 +486,8 @@ export function TicketsModule({
             className="fixed right-6 top-20 z-[70] w-[min(380px,calc(100vw-3rem))] rounded-xl border border-blue-200 bg-white p-4 shadow-2xl"
         >
             <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white">
+                <div
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white">
                     <span className="material-symbols-outlined text-xl" aria-hidden="true">notifications_active</span>
                 </div>
                 <div className="min-w-0 flex-1">

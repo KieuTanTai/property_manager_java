@@ -7,6 +7,7 @@ import com.example.premise.model.PremiseBusinessTypeModel;
 import com.example.premise.model.PremiseMediaModel;
 import com.example.premise.model.PremiseModel;
 import com.example.premise.model.RentedPremiseModel;
+import com.example.premise.model.RentedPremiseId;
 import com.example.premise.repository.BusinessTypeRepository;
 import com.example.premise.repository.LocationRepository;
 import com.example.premise.repository.PremiseBusinessTypeRepository;
@@ -16,6 +17,7 @@ import com.example.premise.repository.RentedPremiseRepository;
 import com.example.shared.enums.EPremiseStatus;
 import com.example.shared.model.helper.ImageDataUriGuard;
 import com.example.shared.model.helper.ModelFieldGuard;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -134,9 +136,10 @@ public class PremiseApplicationService implements PremiseUseCase {
     @Override
     @Transactional
     public PremiseModel createPremise(String name, UUID locationId, EPremiseStatus status, int position,
-            int floor, String area, String description) {
+            int floor, String area, String description, BigDecimal basePrice) {
         String cleanName = ModelFieldGuard.required(name, 50, "Premise name");
         requireId(locationId, "Location id is required.");
+        requireBasePrice(basePrice);
         if (status == EPremiseStatus.DELETED) {
             throw badRequest("A premise cannot be created as deleted.");
         }
@@ -145,14 +148,15 @@ public class PremiseApplicationService implements PremiseUseCase {
         }
         return premises.save(new PremiseModel(cleanName, locationId, status, position, floor,
                 ModelFieldGuard.numericArea(area, "Premise area"),
-                optionalText(description, 100, "Premise description")));
+                optionalText(description, 100, "Premise description"), basePrice));
     }
 
     @Override
     @Transactional
     public PremiseModel updatePremise(UUID id, String name, UUID locationId, EPremiseStatus status,
-            int position, int floor, String area, String description) {
+            int position, int floor, String area, String description, BigDecimal basePrice) {
         requireId(id, "Premise id is required.");
+        requireBasePrice(basePrice);
         if (status == EPremiseStatus.DELETED) {
             throw badRequest("Use the delete operation to delete a premise.");
         }
@@ -165,7 +169,7 @@ public class PremiseApplicationService implements PremiseUseCase {
         String cleanName = ModelFieldGuard.required(name, 50, "Premise name");
         premise.update(cleanName, locationId, status, position, floor,
                 ModelFieldGuard.numericArea(area, "Premise area"),
-                optionalText(description, 100, "Premise description"));
+                optionalText(description, 100, "Premise description"), basePrice);
         return premise;
     }
 
@@ -264,10 +268,68 @@ public class PremiseApplicationService implements PremiseUseCase {
             throw notFound("No premises found to release for contract " + contractId + ".");
         }
         rented.stream()
-                .filter(premise -> premise.getPremiseStatus() != EPremiseStatus.MAINTENANCE
-                        && premise.getPremiseStatus() != EPremiseStatus.AVAILABLE
-                        && premise.getPremiseStatus() != EPremiseStatus.DELETED)
+                .filter(premise -> premise.getPremiseStatus() != EPremiseStatus.DELETED)
                 .forEach(premise -> premise.setPremiseStatus(EPremiseStatus.AVAILABLE));
+    }
+
+    @Override
+    @Transactional
+    public BigDecimal assignContractPremises(UUID contractId, List<UUID> premiseIds) {
+        requireId(contractId, "Contract id is required.");
+        if (premiseIds == null || premiseIds.isEmpty() || premiseIds.stream().anyMatch(id -> id == null
+                || id.equals(new UUID(0, 0)))) {
+            throw badRequest("At least one valid premise id is required.");
+        }
+
+        List<UUID> ids = premiseIds.stream().distinct().toList();
+        List<PremiseModel> selected = premises.findAllById(ids);
+        if (selected.size() != ids.size()) {
+            throw notFound("One or more premises were not found.");
+        }
+        if (selected.stream().anyMatch(premise -> premise.getPremiseStatus() != EPremiseStatus.AVAILABLE)) {
+            throw conflict("Only available premises can be attached to a new contract.");
+        }
+        if (selected.stream().anyMatch(premise -> rentals.existsById(
+                new RentedPremiseId(contractId, premise.getPremiseId())))) {
+            throw conflict("One or more premises are already linked to this contract.");
+        }
+
+        BigDecimal totalBasePrice = selected.stream().map(PremiseModel::getPremiseBasePrice)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (totalBasePrice.signum() <= 0) {
+            throw conflict("Selected premises must have a base price greater than zero.");
+        }
+
+        selected.forEach(premise -> premise.setPremiseStatus(EPremiseStatus.PENDING));
+        rentals.saveAll(ids.stream().map(id -> new RentedPremiseModel(
+                new RentedPremiseId(contractId, id))).toList());
+        return totalBasePrice;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<PremiseModel> getPremisesByContractId(UUID contractId) {
+        requireId(contractId, "Contract id is required.");
+        List<UUID> ids = rentals.findAllByIdContractId(contractId).stream()
+                .map(rental -> rental.getId().getPremiseId())
+                .toList();
+        return ids.isEmpty() ? List.of() : premises.findAllById(ids);
+    }
+
+    @Override
+    @Transactional
+    public void setContractPremisesStatus(UUID contractId, EPremiseStatus status) {
+        requireId(contractId, "Contract id is required.");
+        List<UUID> ids = rentals.findAllByIdContractId(contractId).stream()
+                .map(rental -> rental.getId().getPremiseId())
+                .toList();
+        if (ids.isEmpty()) {
+            return;
+        }
+        premises.findAllById(ids).stream()
+                .filter(premise -> premise.getPremiseStatus() != EPremiseStatus.MAINTENANCE
+                        && premise.getPremiseStatus() != EPremiseStatus.DELETED)
+                .forEach(premise -> premise.setPremiseStatus(status));
     }
 
     private void ensurePremiseExists(UUID id) {
@@ -288,5 +350,12 @@ public class PremiseApplicationService implements PremiseUseCase {
         List<PremiseModel> items = new ArrayList<>(more ? rows.subList(0, pageSize) : rows);
         UUID nextCursor = more ? items.get(items.size() - 1).getPremiseId() : null;
         return new PremisePage(items, nextCursor, more);
+    }
+
+    private static void requireBasePrice(BigDecimal basePrice) {
+        if (basePrice == null || basePrice.signum() < 0 || basePrice.precision() > 18
+                || basePrice.scale() > 2) {
+            throw badRequest("Premise base price must be non-negative with at most two decimal places.");
+        }
     }
 }

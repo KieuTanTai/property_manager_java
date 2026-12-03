@@ -15,5 +15,6 @@ public record ContractRequest(
         @NotNull LocalDateTime premiseReturnDate,
         String status,
         LocalDateTime terminationDate,
-        List<UUID> regulationIds) {
+        List<UUID> regulationIds,
+        List<UUID> premiseIds) {
 }

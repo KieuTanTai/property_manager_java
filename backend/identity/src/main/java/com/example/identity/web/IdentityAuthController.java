@@ -3,6 +3,7 @@ package com.example.identity.web;
 import com.example.identity.application.record.RecordLoginResponse;
 import com.example.identity.interfaces.application.IAccountApplication;
 import com.example.identity.interfaces.credentials.IJwtAccessTokenValidator;
+import com.example.identity.presentation.record.account.RecordGoogleLoginRequest;
 import com.example.shared.persistence.record.auth.RecordAuthRequest;
 import com.example.shared.persistence.record.auth.RecordAuthResponse;
 import jakarta.validation.Valid;
@@ -44,6 +45,18 @@ public class IdentityAuthController {
         try {
             RecordLoginResponse response = accountApplication.login(request.email(), request.password());
             return ResponseEntity.ok(response);
+        } catch (IllegalArgumentException ex) {
+            return badRequest(ex.getMessage());
+        }
+    }
+
+    @PostMapping("/api/account/login/google")
+    public ResponseEntity<?> loginWithGoogle(@Valid @RequestBody RecordGoogleLoginRequest request) {
+        try {
+            return ResponseEntity.ok(accountApplication.loginWithGoogle(request.credential()));
+        } catch (SecurityException ex) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(Map.of("error", ex.getMessage() == null ? "Google credential is invalid." : ex.getMessage()));
         } catch (IllegalArgumentException ex) {
             return badRequest(ex.getMessage());
         }

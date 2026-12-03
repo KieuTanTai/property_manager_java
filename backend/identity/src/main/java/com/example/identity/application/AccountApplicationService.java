@@ -11,6 +11,8 @@ import com.example.identity.models.profile.UserProfileModel;
 import com.example.identity.models.role.RoleModel;
 import com.example.identity.interfaces.IIdentityHelper;
 import com.example.identity.interfaces.credentials.IJwtTokenService;
+import com.example.identity.interfaces.credentials.GoogleIdentity;
+import com.example.identity.interfaces.credentials.IGoogleIdentityTokenValidator;
 import com.example.shared.persistence.record.auth.RecordAuthResponse;
 import com.example.shared.persistence.record.RecordBaseCursorPage;
 import org.springframework.stereotype.Service;
@@ -27,15 +29,18 @@ public class AccountApplicationService implements IAccountApplication {
     private final IProfileRepository profiles;
     private final IMappingHelper mapper;
     private final IJwtTokenService jwtService;
+    private final IGoogleIdentityTokenValidator googleIdentityTokenValidator;
     private final IIdentityHelper identityHelper;
 
     public AccountApplicationService(IAccountRepository accounts, IRoleRepository roles, IProfileRepository profiles,
-            IMappingHelper mapper, IJwtTokenService jwtService, IIdentityHelper identityHelper) {
+            IMappingHelper mapper, IJwtTokenService jwtService, IGoogleIdentityTokenValidator googleIdentityTokenValidator,
+            IIdentityHelper identityHelper) {
         this.accounts = accounts;
         this.roles = roles;
         this.profiles = profiles;
         this.mapper = mapper;
         this.jwtService = jwtService;
+        this.googleIdentityTokenValidator = googleIdentityTokenValidator;
         this.identityHelper = identityHelper;
     }
 
@@ -58,11 +63,32 @@ public class AccountApplicationService implements IAccountApplication {
     public RecordLoginResponse login(String email, String password) {
         validateCredentials(email, password);
         AccountModel account = accounts.findByEmailIgnoreCase(email.trim()).orElseThrow(() -> new IllegalArgumentException("Account credentials are invalid."));
-        if (!account.isActive() || !identityHelper.verifyPassword(password, account.getPasswordHash())) {
+        if (!account.isActive() || account.getPasswordHash() == null
+                || !identityHelper.verifyPassword(password, account.getPasswordHash())) {
             throw new IllegalArgumentException("Account credentials are invalid.");
         }
         UserProfileModel profile = profiles.findByAccountId(account.getAccountId()).orElse(null);
-        return new RecordLoginResponse(mapper.mapAuthResponse(account), profile == null ? null : mapper.mapProfileResponse(profile), jwtService.generateAccessToken(account));
+        return loginResponse(account, profile);
+    }
+
+    @Override
+    @Transactional
+    public RecordLoginResponse loginWithGoogle(String credential) {
+        GoogleIdentity google = googleIdentityTokenValidator.validate(credential);
+        AccountModel account = accounts.findByGoogleId(google.googleId()).orElse(null);
+        if (account == null) {
+            if (accounts.existsByEmailIgnoreCase(google.email())) {
+                throw new SecurityException("Google account email does not match the linked account email.");
+            }
+            account = accounts.save(new AccountModel(google.email(), google.googleId(), true));
+        } else if (!account.getEmail().equalsIgnoreCase(google.email())) {
+            throw new SecurityException("Google account email does not match the linked account email.");
+        }
+        if (!account.isActive()) {
+            throw new IllegalArgumentException("Account is not active.");
+        }
+        UserProfileModel profile = profiles.findByAccountId(account.getAccountId()).orElse(null);
+        return loginResponse(account, profile);
     }
 
     @Override
@@ -112,10 +138,16 @@ public class AccountApplicationService implements IAccountApplication {
     @Override
     @Transactional
     public int changePassword(String email, String oldPassword, String newPassword) {
-        validateCredentials(email, oldPassword);
-        validateCredentials(email, newPassword);
+        if (!identityHelper.isEmailValid(email) || !identityHelper.isPasswordValid(newPassword)) {
+            throw new IllegalArgumentException("A valid email and password are required.");
+        }
         AccountModel account = accounts.findByEmailIgnoreCase(email.trim()).orElseThrow(() -> new IllegalArgumentException("Account credentials are invalid."));
-        if (!account.isActive() || !identityHelper.verifyPassword(oldPassword, account.getPasswordHash()) || oldPassword.equals(newPassword)) {
+        String currentPasswordHash = account.getPasswordHash();
+        if (!account.isActive()
+                || (currentPasswordHash == null && oldPassword != null && !oldPassword.isBlank())
+                || (currentPasswordHash != null && (oldPassword == null || oldPassword.isBlank()
+                || !identityHelper.verifyPassword(oldPassword, currentPasswordHash)))
+                || (oldPassword != null && oldPassword.equals(newPassword))) {
             throw new IllegalArgumentException("Account credentials are invalid.");
         }
         account.setPasswordHash(identityHelper.getHashPassword(newPassword));
@@ -166,12 +198,23 @@ public class AccountApplicationService implements IAccountApplication {
             throw new IllegalArgumentException("Account updates are required.");
         }
         for (AccountUpdate update : updates) {
-            if (update.accountId() == null || update.email() == null || update.email().isBlank() || update.email().length() > 255 || update.passwordHash() == null || update.passwordHash().isBlank() || update.passwordHash().length() > 255) {
+            boolean hasPassword = update.passwordHash() != null
+                    && !update.passwordHash().isBlank()
+                    && update.passwordHash().length() <= 255;
+            boolean hasGoogleIdentity = update.googleId() != null
+                    && !update.googleId().isBlank()
+                    && update.googleId().length() <= 255;
+            if (update.accountId() == null
+                    || !identityHelper.isEmailValid(update.email())
+                    || !hasPassword && !hasGoogleIdentity
+                    || update.passwordHash() != null && !hasPassword
+                    || update.googleId() != null && !hasGoogleIdentity) {
                 throw new IllegalArgumentException("Account updates must contain valid account identifiers, emails, and passwords.");
             }
             AccountModel account = accounts.findById(update.accountId()).orElseThrow(() -> new IllegalArgumentException("Account not found."));
             account.setEmail(update.email());
             account.setPasswordHash(update.passwordHash());
+            account.setGoogleId(update.googleId());
             account.setActive(update.active());
             accounts.save(account);
         }
@@ -182,5 +225,13 @@ public class AccountApplicationService implements IAccountApplication {
         if (!identityHelper.isEmailValid(email) || !identityHelper.isPasswordValid(password)) {
             throw new IllegalArgumentException("A valid email and password are required.");
         }
+    }
+
+    private RecordLoginResponse loginResponse(AccountModel account, UserProfileModel profile) {
+        return new RecordLoginResponse(
+                mapper.mapAuthResponse(account),
+                profile == null ? null : mapper.mapProfileResponse(profile),
+                jwtService.generateAccessToken(account),
+                account.getPasswordHash() != null && !account.getPasswordHash().isBlank());
     }
 }

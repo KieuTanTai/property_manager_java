@@ -10,6 +10,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -23,6 +24,9 @@ public class PremiseModel {
 
     @Column(name = "premise_name", nullable = false, length = 50)
     private String premiseName;
+
+    @Column(name = "premise_base_price", nullable = false, precision = 18, scale = 2)
+    private BigDecimal premiseBasePrice = BigDecimal.ZERO;
 
     @Column(name = "premise_location_id", nullable = false)
     private UUID premiseLocationId;
@@ -40,7 +44,7 @@ public class PremiseModel {
     @Column(name = "premise_area", nullable = false, length = 10)
     private String premiseArea;
 
-    @Column(name = "premise_description", length = 255)
+    @Column(name = "premise_description", length = 100)
     private String premiseDescription;
 
     @Column(name = "premise_created_at", nullable = false, updatable = false)
@@ -54,7 +58,13 @@ public class PremiseModel {
 
     public PremiseModel(String name, UUID locationId, EPremiseStatus status, int position, int floor,
             String area, String description) {
+        this(name, locationId, status, position, floor, area, description, BigDecimal.ZERO);
+    }
+
+    public PremiseModel(String name, UUID locationId, EPremiseStatus status, int position, int floor,
+            String area, String description, BigDecimal basePrice) {
         premiseName = name;
+        premiseBasePrice = basePrice;
         premiseLocationId = locationId;
         premiseStatus = status;
         premisePosition = position;
@@ -81,6 +91,10 @@ public class PremiseModel {
 
     public String getPremiseName() {
         return premiseName;
+    }
+
+    public BigDecimal getPremiseBasePrice() {
+        return premiseBasePrice;
     }
 
     public UUID getPremiseLocationId() {
@@ -117,7 +131,13 @@ public class PremiseModel {
 
     public void update(String name, UUID locationId, EPremiseStatus status, int position, int floor,
             String area, String description) {
+        update(name, locationId, status, position, floor, area, description, premiseBasePrice);
+    }
+
+    public void update(String name, UUID locationId, EPremiseStatus status, int position, int floor,
+            String area, String description, BigDecimal basePrice) {
         premiseName = name;
+        premiseBasePrice = basePrice;
         premiseLocationId = locationId;
         premiseStatus = status;
         premisePosition = position;

@@ -5,6 +5,7 @@ import com.example.premise.model.PremiseBusinessTypeModel;
 import com.example.premise.model.PremiseMediaModel;
 import com.example.premise.model.PremiseModel;
 import com.example.shared.enums.EPremiseStatus;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.UUID;
 
@@ -24,10 +25,10 @@ public interface PremiseUseCase {
     PremiseDetails getPremiseDetails(UUID id);
 
     PremiseModel createPremise(String name, UUID locationId, EPremiseStatus status, int position,
-            int floor, String area, String description);
+            int floor, String area, String description, BigDecimal basePrice);
 
     PremiseModel updatePremise(UUID id, String name, UUID locationId, EPremiseStatus status,
-            int position, int floor, String area, String description);
+            int position, int floor, String area, String description, BigDecimal basePrice);
 
     void deletePremise(UUID id);
 
@@ -44,6 +45,12 @@ public interface PremiseUseCase {
     void removeBusinessTypeFromPremise(UUID premiseId, UUID businessTypeId);
 
     void releaseContractPremises(UUID contractId);
+
+    BigDecimal assignContractPremises(UUID contractId, List<UUID> premiseIds);
+
+    List<PremiseModel> getPremisesByContractId(UUID contractId);
+
+    void setContractPremisesStatus(UUID contractId, EPremiseStatus status);
 
     record PremisePage(List<PremiseModel> items, UUID nextCursor, boolean isHasMore) {
     }

@@ -1,4 +1,4 @@
-import {defineConfig, loadEnv} from "vite"
+import {defineConfig} from "vite"
 import react from "@vitejs/plugin-react"
 import tailwindcss from "@tailwindcss/vite"
 import fs from "node:fs"
@@ -13,11 +13,10 @@ const keyPath = process.env.HTTPS_KEY_FILE
     ? path.resolve(process.env.HTTPS_KEY_FILE)
     : path.join(frontendDirectory, ".cert", "localhost-key.pem")
 
+const apiProxyTarget = process.env.GATEWAY_API_PROXY_TARGET || "https://localhost:7002"
+const chatbotApiProxyTarget = process.env.CHATBOT_API_PROXY_TARGET || "http://localhost:8001"
+
 export default defineConfig(({mode, command}) => {
-    const env = loadEnv(mode, frontendDirectory, "")
-    const apiProxyTarget = process.env.GATEWAY_API_PROXY_TARGET
-        || env.GATEWAY_API_PROXY_TARGET
-        || "https://localhost:7002"
     const emitSourcemaps = mode === "development"
     const https = command === "build"
         ? undefined
@@ -46,6 +45,11 @@ export default defineConfig(({mode, command}) => {
             proxy: {
                 // Keep one frontend entry point; Gateway routes requests to their owning modules.
                 "/api": {target: apiProxyTarget, changeOrigin: true, secure: false},
+                "/chatbot-api": {
+                    target: chatbotApiProxyTarget,
+                    changeOrigin: true,
+                    rewrite: (path) => path.replace(/^\/chatbot-api/, ""),
+                },
                 "/hubs": {target: apiProxyTarget, changeOrigin: true, secure: false, ws: true},
             },
         },

@@ -135,9 +135,10 @@ public class ModuleProxyService {
         return path;
     }
 
-    private static boolean isPublic(String method, String path) {
+    static boolean isPublic(String method, String path) {
         String normalized = path.toLowerCase(Locale.ROOT);
-        if (normalized.equals("/api/account/login") || normalized.equals("/api/account/register") || normalized.equals("/api/account/session-instance")) return true;
+        if (normalized.equals("/api/account/login") || normalized.equals("/api/account/login/google")
+                || normalized.equals("/api/account/register") || normalized.equals("/api/account/session-instance")) return true;
         if (method.equalsIgnoreCase("POST") && normalized.equals("/api/contact/consultation")) return true;
         return method.equalsIgnoreCase("GET") && (normalized.equals("/api/contact")
                 || hasPathPrefix(normalized, "/api/premise") || hasPathPrefix(normalized, "/api/location"));

@@ -7,6 +7,8 @@ import com.example.identity.models.account.AccountModel;
 import com.example.identity.presentation.record.account.RecordAccountResponse;
 import com.example.identity.presentation.record.account.RecordAccountProfileOption;
 import com.example.identity.presentation.record.account.RecordAccountUpdateRequest;
+import com.example.identity.security.AuthenticatedGatewayRequest;
+import jakarta.servlet.http.HttpServletRequest;
 import com.example.shared.persistence.record.RecordBaseCursorPage;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -19,11 +21,14 @@ public class AccountController {
     private final IAccountApplication accounts;
     private final IUserProfileApplication profiles;
     private final IMappingHelper mapper;
+    private final AuthenticatedGatewayRequest authenticatedGatewayRequest;
 
-    public AccountController(IAccountApplication accounts, IUserProfileApplication profiles, IMappingHelper mapper) {
+    public AccountController(IAccountApplication accounts, IUserProfileApplication profiles, IMappingHelper mapper,
+            AuthenticatedGatewayRequest authenticatedGatewayRequest) {
         this.accounts = accounts;
         this.profiles = profiles;
         this.mapper = mapper;
+        this.authenticatedGatewayRequest = authenticatedGatewayRequest;
     }
 
     @GetMapping("/email")
@@ -58,7 +63,18 @@ public class AccountController {
     }
 
     @PutMapping("/password/change")
-    public ResponseEntity<?> changePassword(@RequestBody PasswordChange request) {
+    public ResponseEntity<?> changePassword(@RequestBody PasswordChange request, HttpServletRequest httpRequest) {
+        if (request == null || !validEmail(request.email())) {
+            return bad("A valid email is required.");
+        }
+        var authenticatedIdentity = authenticatedGatewayRequest.resolve(httpRequest);
+        if (authenticatedIdentity.isEmpty()) {
+            return ResponseEntity.status(401).body(Map.of("error", "Authenticated account identity could not be established."));
+        }
+        var account = accounts.getAccountByEmail(request.email());
+        if (account.isEmpty() || !account.get().getAccountId().equals(authenticatedIdentity.get().accountId())) {
+            return ResponseEntity.status(403).body(Map.of("error", "Account does not match the authenticated identity."));
+        }
         try {
             return ResponseEntity.ok(accounts.changePassword(request.email(), request.oldPassword(), request.newPassword()));
         } catch (IllegalArgumentException ex) {
@@ -80,7 +96,9 @@ public class AccountController {
         if (requests == null || requests.isEmpty()) {
             return bad("Account updates are required.");
         }
-        List<IAccountApplication.AccountUpdate> updates = requests.stream().map(request -> new IAccountApplication.AccountUpdate(request.accountId(), request.accountEmail(), request.accountPassword(), request.accountIsActive())).toList();
+        List<IAccountApplication.AccountUpdate> updates = requests.stream().map(request ->
+                new IAccountApplication.AccountUpdate(request.accountId(), request.accountEmail(),
+                        request.accountPassword(), request.accountGoogleId(), request.accountIsActive())).toList();
         try {
             return ResponseEntity.ok(accounts.updateRange(updates));
         } catch (IllegalArgumentException ex) {

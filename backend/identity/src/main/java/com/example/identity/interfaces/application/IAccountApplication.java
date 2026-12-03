@@ -14,6 +14,8 @@ public interface IAccountApplication {
 
     RecordLoginResponse login(String email, String password);
 
+    RecordLoginResponse loginWithGoogle(String credential);
+
     List<AccountModel> getAllAccounts();
 
     RecordBaseCursorPage<AccountModel> getPage(UUID cursor, int pageSize, Boolean active);
@@ -34,5 +36,5 @@ public interface IAccountApplication {
 
     int updateRange(List<AccountUpdate> accounts);
 
-    record AccountUpdate(UUID accountId, String email, String passwordHash, boolean active) {}
+    record AccountUpdate(UUID accountId, String email, String passwordHash, String googleId, boolean active) {}
 }

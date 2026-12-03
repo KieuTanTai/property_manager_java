@@ -98,6 +98,10 @@ public class ContractModel {
         return contractRegulations;
     }
 
+    public void setContractRentalPrice(BigDecimal rentalPrice) {
+        contractRentalPrice = rentalPrice;
+    }
+
     public void update(UUID accountId, BigDecimal deposit, BigDecimal rentalPrice, LocalDateTime returnDate, EContractStatus status, LocalDateTime terminationDate) {
         contractAccountId = accountId;
         contractDeposit = deposit;

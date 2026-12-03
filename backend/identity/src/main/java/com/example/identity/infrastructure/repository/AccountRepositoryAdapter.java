@@ -5,7 +5,6 @@ import com.example.identity.models.account.AccountModel;
 import com.example.identity.infrastructure.persistence.repository.AccountRepository;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
-import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Repository;
 import java.util.List;
 import java.util.Optional;
@@ -31,6 +30,11 @@ public class AccountRepositoryAdapter implements IAccountRepository {
     }
 
     @Override
+    public Optional<AccountModel> findByGoogleId(String googleId) {
+        return jpaRepository.findByGoogleId(googleId);
+    }
+
+    @Override
     public Optional<AccountModel> findById(UUID id) {
         return jpaRepository.findById(id);
     }
@@ -43,7 +47,7 @@ public class AccountRepositoryAdapter implements IAccountRepository {
     @Override
     public List<AccountModel> findPage(UUID cursor, Boolean active, int limit) {
         return jpaRepository.findCursorPage(
-                cursor, active, PageRequest.of(0, limit, Sort.by(Sort.Direction.ASC, "accountId")));
+                cursor, active, PageRequest.of(0, limit));
     }
 
     @Override

@@ -13,6 +13,10 @@ public class RentedPremiseModel {
     protected RentedPremiseModel() {
     }
 
+    public RentedPremiseModel(RentedPremiseId id) {
+        this.id = id;
+    }
+
     public RentedPremiseId getId() {
         return id;
     }

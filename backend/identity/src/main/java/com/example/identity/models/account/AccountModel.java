@@ -15,8 +15,10 @@ public class AccountModel {
     private UUID accountId;
     @Column(name = "account_email", nullable = false, unique = true, length = 255)
     private String email;
-    @Column(name = "account_password", nullable = false, length = 255)
+    @Column(name = "account_password", length = 255)
     private String passwordHash;
+    @Column(name = "account_google_id", unique = true, length = 255)
+    private String googleId;
     @Column(name = "account_is_active", nullable = false)
     private boolean active = true;
     @Column(name = "account_created_at", insertable = false, updatable = false)
@@ -37,6 +39,17 @@ public class AccountModel {
         this.passwordHash = passwordHash;
     }
 
+    public AccountModel(String email, String googleId, boolean active) {
+        if (email == null || email.isBlank() || email.length() > 255
+                || googleId == null || googleId.isBlank() || googleId.length() > 255) {
+            throw new IllegalArgumentException("Account email and Google identity are required.");
+        }
+        this.accountId = UUID.randomUUID();
+        this.email = email;
+        this.googleId = googleId;
+        this.active = active;
+    }
+
     public UUID getAccountId() {
         return accountId;
     }
@@ -47,6 +60,10 @@ public class AccountModel {
 
     public String getPasswordHash() {
         return passwordHash;
+    }
+
+    public String getGoogleId() {
+        return googleId;
     }
 
     public boolean isActive() {
@@ -95,6 +112,13 @@ public class AccountModel {
 
     public void setPasswordHash(String passwordHash) {
         this.passwordHash = passwordHash;
+    }
+
+    public void setGoogleId(String googleId) {
+        if (googleId != null && (googleId.isBlank() || googleId.length() > 255)) {
+            throw new IllegalArgumentException("Google identity must not exceed 255 characters.");
+        }
+        this.googleId = googleId;
     }
 
     public void setEmail(String email) {

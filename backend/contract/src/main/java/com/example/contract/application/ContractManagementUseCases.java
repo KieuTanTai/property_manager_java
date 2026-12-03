@@ -18,6 +18,8 @@ public interface ContractManagementUseCases {
 
     ContractModel createContract(ContractModel contract, List<UUID> regulationIds);
 
+    ContractModel createContract(ContractModel contract, List<UUID> regulationIds, List<UUID> premiseIds);
+
     ContractModel updateContract(
             UUID id, UUID accountId, BigDecimal deposit, BigDecimal rentalPrice,
             LocalDateTime premiseReturnDate, EContractStatus status,

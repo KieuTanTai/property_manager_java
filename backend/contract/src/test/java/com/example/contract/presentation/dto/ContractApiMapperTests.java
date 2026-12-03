@@ -23,6 +23,7 @@ class ContractApiMapperTests {
         assertTrue(hasComponent(ContractDto.class, "contractAccountId"));
         assertTrue(hasComponent(ContractDto.class, "contractRentalPrice"));
         assertFalse(hasComponent(ContractDto.class, "accountId"));
+        assertEquals("PendingApproval", dto.contractStatus());
         assertNull(dto.contractViolations());
         assertNull(dto.contractInvoices());
         assertNotNull(dto.contractRegulations());

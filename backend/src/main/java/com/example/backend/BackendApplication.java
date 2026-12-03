@@ -1,5 +1,6 @@
 package com.example.backend;
 
+import java.io.BufferedWriter;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -11,21 +12,25 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import static java.nio.file.StandardOpenOption.CREATE;
+import static java.nio.file.StandardOpenOption.TRUNCATE_EXISTING;
+import static java.nio.file.StandardOpenOption.WRITE;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 /** Starts every backend service from the Maven reactor as an independent JVM. */
 @SpringBootApplication
 public final class BackendApplication {
-    private static final Map<String, Integer> SERVICES = new LinkedHashMap<>();
+    private static final Map<String, List<PortBinding>> SERVICES = new LinkedHashMap<>();
     private static final Map<String, Process> CHILDREN = new LinkedHashMap<>();
     private static Path processManifest;
+    private static BufferedWriter runLog;
 
     static {
-        SERVICES.put("identity", 7048);
-        SERVICES.put("premise", 7081);
-        SERVICES.put("contract", 7255);
-        SERVICES.put("ticketandnotification", 7092);
-        SERVICES.put("gateway", 7002);
+        SERVICES.put("identity", List.of(new PortBinding(7048, "https"), new PortBinding(5143, "http")));
+        SERVICES.put("premise", List.of(new PortBinding(7081, "https"), new PortBinding(5038, "http")));
+        SERVICES.put("contract", List.of(new PortBinding(7255, "https"), new PortBinding(5218, "http")));
+        SERVICES.put("ticketandnotification", List.of(new PortBinding(7092, "https"), new PortBinding(5000, "http")));
+        SERVICES.put("gateway", List.of(new PortBinding(7002, "https"), new PortBinding(5116, "http")));
     }
 
     private BackendApplication() { }
@@ -36,13 +41,28 @@ public final class BackendApplication {
             throw new IllegalStateException("Run this launcher from the backend project root.");
         }
 
+        Path logPath = root.resolve("backend-run.log");
+        runLog = Files.newBufferedWriter(logPath, java.nio.charset.StandardCharsets.UTF_8,
+                CREATE, TRUNCATE_EXISTING, WRITE);
+        log("RUN_START launcherPid=" + ProcessHandle.current().pid() + " logFile=" + logPath);
         processManifest = root.resolve(".backend-module-processes");
-        Runtime.getRuntime().addShutdownHook(new Thread(BackendApplication::stopChildren, "backend-shutdown"));
-        stopRecordedModuleProcesses();
-        stopOrphanedModuleProcesses(root);
-        buildServiceJars(root);
-        startServices(root);
-        monitorChildren();
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            try {
+                stopChildren();
+            } finally {
+                closeRunLog();
+            }
+        }, "backend-shutdown"));
+        try {
+            stopRecordedModuleProcesses();
+            stopOrphanedModuleProcesses(root);
+            buildServiceJars(root);
+            startServices(root);
+            monitorChildren();
+        } catch (Exception ex) {
+            log("RUN_FAILED type=" + ex.getClass().getSimpleName() + " reason=" + ex.getMessage());
+            throw ex;
+        }
     }
 
     private static void stopRecordedModuleProcesses() throws IOException, InterruptedException {
@@ -56,7 +76,7 @@ public final class BackendApplication {
                 ProcessHandle.of(pid).filter(ProcessHandle::isAlive).filter(process -> process.info().startInstant()
                         .map(startedAt::equals).orElse(false)).ifPresent(process -> {
                     try {
-                        System.out.printf("Stopping previously recorded backend process (PID %d)%n", process.pid());
+                        log("STOPPING_RECORDED_PROCESS pid=" + process.pid());
                         stopProcessTree(process);
                     } catch (InterruptedException ex) {
                         Thread.currentThread().interrupt();
@@ -98,7 +118,7 @@ public final class BackendApplication {
         }
 
         for (ProcessHandle orphan : orphans) {
-            System.out.printf("Stopping leftover backend module process (PID %d)%n", orphan.pid());
+            log("STOPPING_ORPHAN pid=" + orphan.pid());
             stopProcessTree(orphan);
         }
     }
@@ -116,16 +136,19 @@ public final class BackendApplication {
             command.add("mvn");
         }
         command.addAll(args);
-        System.out.println("Building backend services before startup...");
+        log("BUILD_START");
         int exitCode = new ProcessBuilder(command).directory(root.toFile()).inheritIO().start().waitFor();
         if (exitCode != 0) {
+            log("BUILD_FAILED exitCode=" + exitCode);
             throw new IllegalStateException("Maven could not package the backend services (exit code " + exitCode + ").");
         }
+        log("BUILD_COMPLETE");
     }
 
     private static void startServices(Path root) throws IOException, InterruptedException {
-        for (Map.Entry<String, Integer> service : SERVICES.entrySet()) {
+        for (Map.Entry<String, List<PortBinding>> service : SERVICES.entrySet()) {
             String name = service.getKey();
+            List<PortBinding> ports = service.getValue();
             Path serviceDir = root.resolve(name);
             Path jar = serviceDir.resolve("target").resolve(name + "-0.0.1-SNAPSHOT.jar");
             if (!Files.isRegularFile(jar)) {
@@ -133,9 +156,7 @@ public final class BackendApplication {
             }
 
             List<String> command = new ArrayList<>(List.of("java", "-jar", jar.toString()));
-            if (service.getValue() > 0) {
-                command.add("--server.port=" + service.getValue());
-            }
+            command.add("--server.port=" + ports.get(0).port());
             ProcessBuilder builder = new ProcessBuilder(command).directory(serviceDir.toFile()).inheritIO();
             Map<String, String> env = builder.environment();
             env.put("RABBITMQ_HOST_NAME", "localhost");
@@ -159,18 +180,25 @@ public final class BackendApplication {
             Process process = builder.start();
             CHILDREN.put(name, process);
             saveProcessManifest();
-            System.out.printf("Started %s (PID %d)%n", name, process.pid());
-            if (name.equals("identity") || name.equals("premise") || name.equals("contract") || name.equals("ticketandnotification") || name.equals("gateway")) {
-                waitForPort(name, service.getValue(), process);
+            log("PROCESS_STARTED service=" + name + " pid=" + process.pid()
+                    + " ports=" + formatPorts(ports));
+            for (PortBinding port : ports) {
+                waitForPort(name, port.port(), process);
             }
+            log("SERVICE_READY service=" + name + " pid=" + process.pid()
+                    + " ports=" + formatPorts(ports));
         }
-        System.out.println("All backend module processes have been launched. Press Ctrl+C to stop them.");
+        log("RUN_READY message=\"All backend modules are running. Press Ctrl+C to stop them.\"");
     }
 
     private static void waitForPort(String service, int port, Process process) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
         while (System.nanoTime() < deadline) {
-            if (!process.isAlive()) throw new IllegalStateException(service + " stopped during startup (exit code " + process.exitValue() + ").");
+            if (!process.isAlive()) {
+                log("PROCESS_START_FAILED service=" + service + " pid=" + process.pid()
+                        + " port=" + port + " exitCode=" + process.exitValue());
+                throw new IllegalStateException(service + " stopped during startup (exit code " + process.exitValue() + ").");
+            }
             try (Socket socket = new Socket()) {
                 socket.connect(new InetSocketAddress("127.0.0.1", port), 500);
                 return;
@@ -178,6 +206,7 @@ public final class BackendApplication {
                 TimeUnit.MILLISECONDS.sleep(500);
             }
         }
+        log("PORT_START_FAILED service=" + service + " port=" + port);
         throw new IllegalStateException(service + " did not start listening on port " + port + " within 120 seconds.");
     }
 
@@ -186,6 +215,8 @@ public final class BackendApplication {
             for (Map.Entry<String, Process> child : CHILDREN.entrySet()) {
                 Process process = child.getValue();
                 if (!process.isAlive()) {
+                    log("PROCESS_EXITED_UNEXPECTEDLY service=" + child.getKey()
+                            + " pid=" + process.pid() + " exitCode=" + process.exitValue());
                     throw new IllegalStateException(child.getKey() + " module stopped unexpectedly (exit code " + process.exitValue() + ").");
                 }
             }
@@ -195,26 +226,97 @@ public final class BackendApplication {
 
     private static void stopChildren() {
         boolean allStopped = true;
-        for (Process process : CHILDREN.values()) {
-            if (!process.isAlive()) continue;
-            System.out.printf("Stopping backend module process (PID %d)%n", process.pid());
-            try {
-                stopProcessTree(process.toHandle());
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                process.destroyForcibly();
-                allStopped = false;
-            } catch (RuntimeException ex) {
-                System.err.printf("Could not stop backend module process PID %d: %s%n", process.pid(), ex.getMessage());
-                allStopped = false;
+        log("SHUTDOWN_START");
+        for (Map.Entry<String, Process> child : CHILDREN.entrySet()) {
+            String service = child.getKey();
+            Process process = child.getValue();
+            long pid = process.pid();
+            if (process.isAlive()) {
+                log("PROCESS_STOPPING service=" + service + " pid=" + pid);
+                try {
+                    stopProcessTree(process.toHandle());
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    process.destroyForcibly();
+                    allStopped = false;
+                    log("PROCESS_STOP_INTERRUPTED service=" + service + " pid=" + pid);
+                } catch (RuntimeException ex) {
+                    allStopped = false;
+                    log("PROCESS_STOP_FAILED service=" + service + " pid=" + pid
+                            + " reason=" + ex.getMessage());
+                }
+            }
+
+            for (PortBinding port : SERVICES.get(service)) {
+                boolean closed = waitForPortClosed(port.port());
+                log((closed ? "PORT_CLOSED" : "PORT_STILL_LISTENING")
+                        + " service=" + service + " port=" + port.port()
+                        + " protocol=" + port.protocol() + " managedPid=" + pid);
+                if (!closed) allStopped = false;
             }
         }
+
+        log("SHUTDOWN_COMPLETE allManagedProcessesStopped=" + allStopped);
         if (allStopped && processManifest != null) {
             try {
                 Files.deleteIfExists(processManifest);
             } catch (IOException ex) {
-                System.err.println("Could not remove backend process manifest: " + ex.getMessage());
+                log("MANIFEST_DELETE_FAILED reason=" + ex.getMessage());
             }
+        }
+    }
+
+    private static boolean waitForPortClosed(int port) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            if (!isPortListening(port)) return true;
+            try {
+                TimeUnit.MILLISECONDS.sleep(200);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return !isPortListening(port);
+            }
+        }
+        return !isPortListening(port);
+    }
+
+    private static boolean isPortListening(int port) {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress("127.0.0.1", port), 300);
+            return true;
+        } catch (IOException ex) {
+            return false;
+        }
+    }
+
+    private static String formatPorts(List<PortBinding> ports) {
+        return ports.stream()
+                .map(port -> port.port() + "/" + port.protocol())
+                .toList()
+                .toString();
+    }
+
+    private static synchronized void log(String message) {
+        String line = Instant.now() + " " + message;
+        System.out.println(line);
+        if (runLog == null) return;
+        try {
+            runLog.write(line);
+            runLog.newLine();
+            runLog.flush();
+        } catch (IOException ex) {
+            System.err.println("Could not write backend run log: " + ex.getMessage());
+        }
+    }
+
+    private static synchronized void closeRunLog() {
+        if (runLog == null) return;
+        try {
+            runLog.close();
+        } catch (IOException ex) {
+            System.err.println("Could not close backend run log: " + ex.getMessage());
+        } finally {
+            runLog = null;
         }
     }
 
@@ -250,4 +352,6 @@ public final class BackendApplication {
     private static boolean isWindows() {
         return System.getProperty("os.name", "").toLowerCase().contains("win");
     }
+
+    private record PortBinding(int port, String protocol) { }
 }

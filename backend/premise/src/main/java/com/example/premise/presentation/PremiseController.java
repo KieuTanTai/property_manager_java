@@ -11,6 +11,7 @@ import com.example.shared.enums.EPremiseStatus;
 import jakarta.validation.Valid;
 import java.net.URI;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -35,6 +36,8 @@ public class PremiseController {
     private final PremiseUseCase service;
     private final BusinessTypeUseCase businessTypeService;
     private final String internalApiKey;
+    private static final Set<EPremiseStatus> CONTRACT_SYNC_STATUSES = Set.of(
+            EPremiseStatus.PENDING, EPremiseStatus.RENTED, EPremiseStatus.RESERVED, EPremiseStatus.AVAILABLE);
 
     public PremiseController(PremiseUseCase service, BusinessTypeUseCase businessTypeService,
             @Value("${internal-api.key:}") String internalApiKey) {
@@ -46,11 +49,36 @@ public class PremiseController {
     @DeleteMapping("/rental-sync/{contractId}")
     public ResponseEntity<Void> releaseContractPremises(@PathVariable UUID contractId,
             @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
-        if (internalApiKey.isBlank() || !internalApiKey.equals(apiKey)) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Internal API key is invalid.");
-        }
+        requireInternalApiKey(apiKey);
         service.releaseContractPremises(contractId);
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/rental-sync")
+    public ContractPremiseSyncResponse assignContractPremises(
+            @Valid @RequestBody ContractPremiseSyncRequest request,
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
+        requireInternalApiKey(apiKey);
+        return new ContractPremiseSyncResponse(
+                service.assignContractPremises(request.contractId(), request.premiseIds()));
+    }
+
+    @PutMapping("/rental-sync/{contractId}/{status}")
+    public ResponseEntity<Void> setContractPremisesStatus(@PathVariable UUID contractId,
+            @PathVariable String status,
+            @RequestHeader(name = "X-Internal-Api-Key", required = false) String apiKey) {
+        requireInternalApiKey(apiKey);
+        EPremiseStatus parsedStatus = PremiseStatusParser.parse(status);
+        if (!CONTRACT_SYNC_STATUSES.contains(parsedStatus)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Premise status is invalid.");
+        }
+        service.setContractPremisesStatus(contractId, parsedStatus);
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/by-contract/{contractId}")
+    public List<PremiseResponse> getByContract(@PathVariable UUID contractId) {
+        return service.getPremisesByContractId(contractId).stream().map(PremiseResponse::from).toList();
     }
 
     @GetMapping
@@ -112,7 +140,7 @@ public class PremiseController {
     public ResponseEntity<PremiseResponse> create(@Valid @RequestBody PremiseRequest request) {
         PremiseModel created = service.createPremise(request.premiseName(), request.premiseLocationId(),
                 PremiseStatusParser.parse(request.premiseStatus()), request.premisePosition(), request.premiseFloor(),
-                request.premiseArea(), request.premiseDescription());
+                request.premiseArea(), request.premiseDescription(), request.premiseBasePrice());
         return ResponseEntity.created(URI.create("/api/Premise/" + created.getPremiseId()))
                 .body(PremiseResponse.from(created));
     }
@@ -121,7 +149,8 @@ public class PremiseController {
     public PremiseResponse update(@PathVariable UUID id, @Valid @RequestBody PremiseRequest request) {
         return PremiseResponse.from(service.updatePremise(id, request.premiseName(),
                 request.premiseLocationId(), PremiseStatusParser.parse(request.premiseStatus()), request.premisePosition(),
-                request.premiseFloor(), request.premiseArea(), request.premiseDescription()));
+                request.premiseFloor(), request.premiseArea(), request.premiseDescription(),
+                request.premiseBasePrice()));
     }
 
     @DeleteMapping("/{id}")
@@ -177,5 +206,11 @@ public class PremiseController {
     private static CursorPage<PremiseResponse> mapPage(PremisePage page) {
         List<PremiseResponse> items = page.items().stream().map(PremiseResponse::from).toList();
         return new CursorPage<>(items, page.nextCursor(), page.isHasMore());
+    }
+
+    private void requireInternalApiKey(String apiKey) {
+        if (internalApiKey.isBlank() || !internalApiKey.equals(apiKey)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Internal API key is invalid.");
+        }
     }
 }

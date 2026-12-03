@@ -77,21 +77,35 @@ public class ContractManagementService implements ContractManagementUseCases {
     }
 
     @Override
-    @Transactional
     public ContractModel createContract(ContractModel contract, List<UUID> regulationIds) {
+        return createContract(contract, regulationIds, null);
+    }
+
+    @Override
+    public ContractModel createContract(
+            ContractModel contract, List<UUID> regulationIds, List<UUID> premiseIds) {
         requireNonEmptyId(contract.getContractAccountId(), "Account id is required");
         if (contract.getContractPremiseReturnDate() == null
                 || !contract.getContractPremiseReturnDate().isAfter(LocalDateTime.now())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Premise return date must be in the future");
         }
-        ContractModel saved = contracts.save(contract);
+        if (premiseIds != null && (premiseIds.isEmpty()
+                || premiseIds.stream().anyMatch(id -> id == null || new UUID(0, 0).equals(id)))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "At least one valid premise id is required");
+        }
         List<RegulationModel> selected = findRegulations(regulationIds, true);
+        ContractModel saved = contracts.save(contract);
         saved.setContractRegulations(selected);
-        return contracts.save(saved);
+        saved = contracts.save(saved);
+        if (premiseIds != null) {
+            BigDecimal rentalPrice = premiseSynchronizer.assignPremises(saved.getContractId(), premiseIds);
+            saved.setContractRentalPrice(rentalPrice == null ? BigDecimal.ZERO : rentalPrice);
+            saved = contracts.save(saved);
+        }
+        return saved;
     }
 
     @Override
-    @Transactional
     public ContractModel updateContract(
             UUID id, UUID accountId, BigDecimal deposit, BigDecimal rentalPrice,
             LocalDateTime premiseReturnDate, EContractStatus requestedStatus,
@@ -110,7 +124,21 @@ public class ContractManagementService implements ContractManagementUseCases {
         if (regulationIds != null) {
             contract.setContractRegulations(findRegulations(regulationIds, false));
         }
-        return contracts.save(contract);
+        ContractModel saved = contracts.save(contract);
+        String premiseStatus = switch (targetStatus) {
+            case PENDING_APPROVAL, PENDING_SIGNATURE -> "Pending";
+            case SIGNED -> "Rented";
+            case CANCELED, EXPIRED, TERMINATED -> "Available";
+        };
+        try {
+            premiseSynchronizer.setPremisesStatus(id, premiseStatus);
+        } catch (RuntimeException exception) {
+            throw new ResponseStatusException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "Contract updated; premise synchronization failed",
+                    exception);
+        }
+        return saved;
     }
 
     @Override
@@ -221,6 +249,9 @@ public class ContractManagementService implements ContractManagementUseCases {
     @Override
     @Transactional(readOnly = true)
     public List<ContractViolationModel> getViolationsByContent(String content, UUID cursor, int pageSize) {
+        if (content == null || content.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Violation content is required");
+        }
         PageRequest page = pageRequest(pageSize, "violationId");
         return cursor == null
                 ? violations.findByViolationContentContainingIgnoreCase(content, page)

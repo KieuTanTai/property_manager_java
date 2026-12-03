@@ -20,6 +20,7 @@ identity.jwt.expiration-hours=${JWT_EXPIRATION_HOURS:12}
 identity.jwt.key-rotation-hours=${JWT_KEY_ROTATION_HOURS:12}
 identity.jwt.retired-key-grace-hours=${JWT_RETIRED_KEY_GRACE_HOURS:1}
 identity.jwt.version=${JWT_VERSION:1}
+identity.google.client-id=${GOOGLE_CLIENT_ID:${VITE_GOOGLE_CLIENT_ID:}}
 identity.rules.min-password-length=${IDENTITY_MIN_PASSWORD_LENGTH:6}
 identity.rules.max-password-length=${IDENTITY_MAX_PASSWORD_LENGTH:50}
 identity.rules.require-uppercase=${IDENTITY_REQUIRE_UPPERCASE:true}

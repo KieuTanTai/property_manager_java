@@ -4,6 +4,7 @@ import java.util.Locale;
 
 public enum EPremiseStatus {
     RESERVED,
+    PENDING,
     RENTED,
     AVAILABLE,
     MAINTENANCE,

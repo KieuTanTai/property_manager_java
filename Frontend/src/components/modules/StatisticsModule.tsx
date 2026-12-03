@@ -121,8 +121,12 @@ function toPremiseStatus(status: PremiseModel["premiseStatus"]): PremiseStatus {
             return "rented"
         case "Reserved":
             return "reserved"
+        case "Pending":
+            return "pending"
         case "Maintenance":
             return "maintenance"
+        case "Deleted":
+            return "deleted"
         default:
             throw new Error(`Trạng thái mặt bằng không được hỗ trợ: ${status}`)
     }
@@ -161,7 +165,7 @@ export function StatisticsModule() {
         const controller = new AbortController()
         setAnalyticsLoading(true)
         setAnalyticsError(null)
-        const loadPages = async <T,>(loadPage: (cursor: string | null, signal: AbortSignal) => Promise<{
+        const loadPages = async <T, >(loadPage: (cursor: string | null, signal: AbortSignal) => Promise<{
             items: T[]; nextCursor: string | null; isHasMore: boolean
         }>) => {
             const items: T[] = []
@@ -376,7 +380,10 @@ export function StatisticsModule() {
         const parsed = new Date(date)
         return Number.isNaN(parsed.valueOf()) ? "unknown" : `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, "0")}`
     }
-    const monthLabel = (key: string) => key === "unknown" ? "Không rõ ngày" : new Intl.DateTimeFormat("vi-VN", {month: "short", year: "numeric"}).format(new Date(`${key}-01T00:00:00`))
+    const monthLabel = (key: string) => key === "unknown" ? "Không rõ ngày" : new Intl.DateTimeFormat("vi-VN", {
+        month: "short",
+        year: "numeric"
+    }).format(new Date(`${key}-01T00:00:00`))
     const monthKeys = (dates: string[]) => [...new Set(dates.map(monthKey))].sort().reverse().slice(0, 9).reverse()
     const monthlyRevenue = monthKeys(invoiceModels.map((invoice) => invoice.invoicePaymentDate)).map((key) => {
         const monthInvoices = invoiceModels.filter((invoice) => monthKey(invoice.invoicePaymentDate) === key)
@@ -480,8 +487,10 @@ export function StatisticsModule() {
     const premiseStatusCounts: Record<PremiseStatus, number> = {
         rented: premises.filter((premise) => premise.premiseStatus === "Rented").length,
         available: premises.filter((premise) => premise.premiseStatus === "Available").length,
+        pending: premises.filter((premise) => premise.premiseStatus === "Pending").length,
         reserved: premises.filter((premise) => premise.premiseStatus === "Reserved").length,
         maintenance: premises.filter((premise) => premise.premiseStatus === "Maintenance").length,
+        deleted: premises.filter((premise) => premise.premiseStatus === "Deleted").length,
     }
     const filteredPremises = premiseFilter === "all"
         ? premises
@@ -490,7 +499,9 @@ export function StatisticsModule() {
         {name: "Đang thuê", value: premiseStatusCounts.rented, color: "bg-blue-500"},
         {name: "Còn trống", value: premiseStatusCounts.available, color: "bg-emerald-500"},
         {name: "Đặt cọc", value: premiseStatusCounts.reserved, color: "bg-amber-500"},
+        {name: "Chờ ký", value: premiseStatusCounts.pending, color: "bg-violet-500"},
         {name: "Bảo trì", value: premiseStatusCounts.maintenance, color: "bg-red-500"},
+        {name: "Đã xóa", value: premiseStatusCounts.deleted, color: "bg-gray-400"},
     ]
     const premisesByLocation = [...premises.reduce((groups, premise) => {
         const address = locations.find((location) => location.locationId === premise.premiseLocationId)
@@ -537,7 +548,8 @@ export function StatisticsModule() {
                     </button>
                 ))}
             </div>
-            {analyticsError && <p role="alert" className="mb-4 rounded-lg border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">{analyticsError}</p>}
+            {analyticsError && <p role="alert"
+                                  className="mb-4 rounded-lg border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">{analyticsError}</p>}
 
             {/* ── Finance ── */}
             {activeTab === "finance" && (
@@ -552,7 +564,7 @@ export function StatisticsModule() {
                         <KPICard
                             label="Số hóa đơn"
                             value={String(invoiceModels.length)}
-                            sub="Dữ liệu từ Contract API"
+                            sub="Dữ liệu từ hệ thống"
                             color="bg-emerald-500"
                         />
                         <KPICard

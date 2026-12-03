@@ -7,6 +7,8 @@ import com.example.identity.models.role.RoleModel;
 import com.example.identity.presentation.record.authorization.RecordAuthorizationRequests.IdListRequest;
 import com.example.identity.presentation.record.authorization.RecordAuthorizationRequests.PermissionChangeRequest;
 import com.example.identity.presentation.record.authorization.RecordAuthorizationRequests.RoleChangeRequest;
+import com.example.identity.security.AuthenticatedGatewayRequest;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import java.util.*;
@@ -17,10 +19,13 @@ public class AuthorizationController {
 
     private final IAuthorizationApplication authorization;
     private final IMappingHelper mapper;
+    private final AuthenticatedGatewayRequest authenticatedGatewayRequest;
 
-    public AuthorizationController(IAuthorizationApplication authorization, IMappingHelper mapper) {
+    public AuthorizationController(IAuthorizationApplication authorization, IMappingHelper mapper,
+            AuthenticatedGatewayRequest authenticatedGatewayRequest) {
         this.authorization = authorization;
         this.mapper = mapper;
+        this.authenticatedGatewayRequest = authenticatedGatewayRequest;
     }
 
     @GetMapping("/roles")
@@ -80,13 +85,15 @@ public class AuthorizationController {
     }
 
     @PostMapping("/accounts/{accountId}/roles")
-    public ResponseEntity<?> addAccountRoles(@PathVariable UUID accountId, @RequestBody IdListRequest request) {
-        return assignRoles(accountId, request, true);
+    public ResponseEntity<?> addAccountRoles(@PathVariable UUID accountId, @RequestBody IdListRequest request,
+            HttpServletRequest httpRequest) {
+        return assignRoles(accountId, request, true, httpRequest);
     }
 
     @PutMapping("/accounts/{accountId}/roles")
-    public ResponseEntity<?> updateAccountRoles(@PathVariable UUID accountId, @RequestBody IdListRequest request) {
-        return assignRoles(accountId, request, false);
+    public ResponseEntity<?> updateAccountRoles(@PathVariable UUID accountId, @RequestBody IdListRequest request,
+            HttpServletRequest httpRequest) {
+        return assignRoles(accountId, request, false, httpRequest);
     }
 
     @PostMapping("/permissions")
@@ -110,17 +117,25 @@ public class AuthorizationController {
     }
 
     @PostMapping("/accounts/{accountId}/permissions")
-    public ResponseEntity<?> addAccountPermissions(@PathVariable UUID accountId, @RequestBody IdListRequest request) {
-        return assignPermissions(accountId, request, true);
+    public ResponseEntity<?> addAccountPermissions(@PathVariable UUID accountId, @RequestBody IdListRequest request,
+            HttpServletRequest httpRequest) {
+        return assignPermissions(accountId, request, true, httpRequest);
     }
 
     @PutMapping("/accounts/{accountId}/permissions")
-    public ResponseEntity<?> updateAccountPermissions(@PathVariable UUID accountId, @RequestBody IdListRequest request) {
-        return assignPermissions(accountId, request, false);
+    public ResponseEntity<?> updateAccountPermissions(@PathVariable UUID accountId, @RequestBody IdListRequest request,
+            HttpServletRequest httpRequest) {
+        return assignPermissions(accountId, request, false, httpRequest);
     }
 
-    private ResponseEntity<?> assignRoles(UUID accountId, IdListRequest request, boolean append) {
-        if (accountId == null || accountId.equals(new UUID(0, 0)) || request == null) {
+    private ResponseEntity<?> assignRoles(UUID accountId, IdListRequest request, boolean append,
+            HttpServletRequest httpRequest) {
+        if (!hasPermission(httpRequest, "IDENTITY_ROLE_ASSIGN")) {
+            return ResponseEntity.status(403).body(Map.of("error", "Insufficient permission."));
+        }
+        if (accountId == null || accountId.equals(new UUID(0, 0)) || request == null
+                || request.ids() == null || request.ids().isEmpty()
+                || request.ids().stream().anyMatch(id -> id == null || id.equals(new UUID(0, 0)))) {
             return bad("Account id and at least one valid role id are required.");
         }
         try {
@@ -130,15 +145,28 @@ public class AuthorizationController {
         }
     }
 
-    private ResponseEntity<?> assignPermissions(UUID accountId, IdListRequest request, boolean append) {
-        if (accountId == null || accountId.equals(new UUID(0, 0)) || request == null) {
+    private ResponseEntity<?> assignPermissions(UUID accountId, IdListRequest request, boolean append,
+            HttpServletRequest httpRequest) {
+        if (!hasPermission(httpRequest, "IDENTITY_PERMISSION_ASSIGN")) {
+            return ResponseEntity.status(403).body(Map.of("error", "Insufficient permission."));
+        }
+        if (accountId == null || accountId.equals(new UUID(0, 0)) || request == null
+                || request.ids() == null || request.ids().isEmpty()
+                || request.ids().stream().anyMatch(id -> id == null || id.equals(new UUID(0, 0)))) {
             return bad("Account id and valid permission ids are required.");
         }
+
         try {
             return ResponseEntity.ok(authorization.updateAccountPermissions(accountId, request.ids(), append));
         } catch (IllegalArgumentException ex) {
             return bad(ex.getMessage());
         }
+    }
+
+    private boolean hasPermission(HttpServletRequest request, String permission) {
+        return authenticatedGatewayRequest.resolve(request)
+                .map(identity -> identity.permissions().contains(permission))
+                .orElse(false);
     }
 
     private static ResponseEntity<Map<String, String>> bad(String message) {

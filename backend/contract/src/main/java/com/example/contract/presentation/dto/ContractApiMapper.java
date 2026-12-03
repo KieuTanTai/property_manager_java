@@ -19,7 +19,7 @@ public final class ContractApiMapper {
                 model.getContractDeposit(),
                 model.getContractRentalPrice(),
                 model.getContractPremiseReturnDate(),
-                model.getContractStatus(),
+                model.getContractStatus().toValue(),
                 model.getContractTerminationDate(),
                 model.getContractCreatedAt(),
                 model.getContractUpdatedAt(),

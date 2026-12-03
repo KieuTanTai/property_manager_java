@@ -11,13 +11,14 @@ import java.util.UUID;
 
 public interface AccountRepository extends JpaRepository<AccountModel, UUID> {
     Optional<AccountModel> findByEmailIgnoreCase(String email);
+    Optional<AccountModel> findByGoogleId(String googleId);
     boolean existsByEmailIgnoreCase(String email);
 
     @Query("""
             select distinct account from AccountModel account
-            where (:cursor is null or account.accountId > :cursor)
+            where (:cursor is null or account.accountId < :cursor)
               and (:active is null or account.active = :active)
-            order by account.accountId
+            order by account.accountId desc
             """)
     List<AccountModel> findCursorPage(
             @Param("cursor") UUID cursor,
