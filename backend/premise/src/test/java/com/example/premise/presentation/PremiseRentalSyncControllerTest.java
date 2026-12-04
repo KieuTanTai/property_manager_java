@@ -7,8 +7,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.example.premise.application.BusinessTypeUseCase;
-import com.example.premise.application.PremiseUseCase;
+import com.example.premise.application.usecase.BusinessTypeUseCase;
+import com.example.premise.application.usecase.PremiseUseCase;
+import com.example.premise.presentation.controller.PremiseController;
 import com.example.shared.enums.EPremiseStatus;
 import java.math.BigDecimal;
 import java.util.List;

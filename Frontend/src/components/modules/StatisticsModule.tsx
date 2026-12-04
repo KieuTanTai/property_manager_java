@@ -13,6 +13,14 @@ import type {LocationModel, PremiseModel, PremiseStatus} from "../premises/types
 
 // ─── Statistics Module ────────────────────────────────────────────────────────
 
+const ACCOUNT_ROLE_LABELS: Record<string, string> = {
+    CUSTOMER: "Khách hàng",
+    EMPLOYEE: "Nhân viên",
+    INSPECTOR: "Thanh tra",
+    MANAGER: "Quản lý",
+    ADMIN: "Quản trị viên",
+}
+
 const fmtM = (n: number) =>
     n >= 1000000
         ? `${(n / 1000000).toFixed(1)}tr`
@@ -416,23 +424,37 @@ export function StatisticsModule() {
 
     const totalAccounts = accounts.length
     const activeAccounts = accounts.filter((account) => account.accountIsActive).length
+    const accountRoleCodes = (account: AccountModel) => {
+        const roleCodes = account.roleCodes.length
+            ? account.roleCodes
+            : account.roles.map((role) => role.roleCode)
+        return [...new Set(roleCodes.map((code) => code.trim()).filter(Boolean))]
+    }
+    const accountRoleName = (account: AccountModel, roleCode: string) =>
+        account.roles.find((role) => role.roleCode.toLowerCase() === roleCode.toLowerCase())?.roleName
+        || ACCOUNT_ROLE_LABELS[roleCode.toUpperCase()]
+        || roleCode
     const accountHasRole = (account: AccountModel, roleCode: string) =>
-        account.roles.some((role) => role.roleCode.toLowerCase() === roleCode.toLowerCase())
+        accountRoleCodes(account).some((code) => code.toLowerCase() === roleCode.toLowerCase())
     const tenantAccounts = accounts.filter((account) => accountHasRole(account, "Customer")).length
     const internalRoleCodes = new Set(["inspector", "manager", "admin"])
     const isInternalHighLevelAccount = (account: AccountModel) =>
-        account.roles.some((role) => internalRoleCodes.has(role.roleCode.toLowerCase()))
+        accountRoleCodes(account).some((code) => internalRoleCodes.has(code.toLowerCase()))
     const operationalAccounts = accounts.filter(isInternalHighLevelAccount).length
     const roleCounts = new Map<string, { name: string; value: number }>()
     for (const account of accounts) {
-        if (account.roles.length === 0) {
+        const roleCodes = accountRoleCodes(account)
+        if (roleCodes.length === 0) {
             const current = roleCounts.get("UNASSIGNED")
             roleCounts.set("UNASSIGNED", {name: "Chưa gán vai trò", value: (current?.value ?? 0) + 1})
             continue
         }
-        for (const role of account.roles) {
-            const current = roleCounts.get(role.roleCode)
-            roleCounts.set(role.roleCode, {name: role.roleName || role.roleCode, value: (current?.value ?? 0) + 1})
+        for (const roleCode of roleCodes) {
+            const current = roleCounts.get(roleCode.toUpperCase())
+            roleCounts.set(roleCode.toUpperCase(), {
+                name: accountRoleName(account, roleCode),
+                value: (current?.value ?? 0) + 1
+            })
         }
     }
     const roleColors = ["bg-violet-500", "bg-blue-500", "bg-emerald-500", "bg-amber-500", "bg-rose-500", "bg-cyan-500"]
@@ -458,22 +480,23 @@ export function StatisticsModule() {
     const filteredAccounts = accounts.filter((account) => {
         const fullName = [account.userProfile?.userProfileFirstName, account.userProfile?.userProfileLastName]
             .filter(Boolean).join(" ")
-        const roles = account.roles.map((role) => `${role.roleName} ${role.roleCode}`).join(" ")
+        const roles = accountRoleCodes(account).map((roleCode) =>
+            `${accountRoleName(account, roleCode)} ${roleCode}`).join(" ")
         return !normalizedAccountSearch ||
             `${fullName} ${account.accountEmail} ${roles}`.toLocaleLowerCase("vi").includes(normalizedAccountSearch)
     })
     const allInternalAccounts = accounts.filter(isInternalHighLevelAccount)
     const internalAccounts = filteredAccounts.filter(isInternalHighLevelAccount)
     const internalRoleOptions = [...new Map(allInternalAccounts.flatMap((account) =>
-        account.roles
-            .filter((role) => internalRoleCodes.has(role.roleCode.toLowerCase()))
-            .map((role) => [role.roleCode, role.roleName || role.roleCode] as const),
+        accountRoleCodes(account)
+            .filter((roleCode) => internalRoleCodes.has(roleCode.toLowerCase()))
+            .map((roleCode) => [roleCode, accountRoleName(account, roleCode)] as const),
     ))]
     const filteredInternalAccounts = internalAccounts.filter((account) =>
         (accountStatusFilter === "all" ||
             account.accountIsActive === (accountStatusFilter === "active")) &&
         (accountRoleFilter === "all" ||
-            account.roles.some((role) => role.roleCode === accountRoleFilter)),
+            accountRoleCodes(account).some((roleCode) => roleCode.toLowerCase() === accountRoleFilter.toLowerCase())),
     )
     const filteredInvoices = invoiceFilter === "all"
         ? INVOICES
@@ -704,7 +727,7 @@ export function StatisticsModule() {
             {/* ── Accounts ── */}
             {activeTab === "accounts" && (
                 <div className="space-y-6">
-                    <p className="text-xs text-gray-500">Số liệu tài khoản được tải trực tiếp từ Identity API.</p>
+                    <p className="text-xs text-gray-500">Số liệu tài khoản được tải trực tiếp từ hệ thống.</p>
                     {accountsError && (
                         <div role="alert"
                              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -866,10 +889,10 @@ export function StatisticsModule() {
                                     key: "roles",
                                     header: "Vai trò",
                                     render: (account) => <div className="flex flex-wrap gap-1">
-                                        {account.roles.map((role) => (
-                                            <span key={role.roleId}
+                                        {accountRoleCodes(account).map((roleCode) => (
+                                            <span key={roleCode}
                                                   className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
-                                                {role.roleName || role.roleCode}
+                                                {accountRoleName(account, roleCode)}
                                             </span>
                                         ))}
                                     </div>,

@@ -14,7 +14,8 @@ class ConsultationEmailServiceTests {
     void sendsConsultationToConfiguredMailboxAndAllowsReplyToSender() {
         JavaMailSender mailSender = mock(JavaMailSender.class);
         ConsultationEmailService service = new ConsultationEmailService(
-                mailSender, "office@example.com", "smtp.example.com", 587, "configured");
+                mailSender, "office@example.com", "office@example.com",
+                "smtp.example.com", 587, "office@example.com", "configured");
 
         assertEquals("office@example.com", service.send(
                 "sender@example.com", "Consultation", "Please call me"));
@@ -22,7 +23,7 @@ class ConsultationEmailServiceTests {
         var message = org.mockito.ArgumentCaptor.forClass(SimpleMailMessage.class);
         verify(mailSender).send(message.capture());
         assertArrayEquals(new String[]{"office@example.com"}, message.getValue().getTo());
-        assertEquals("sender@example.com", message.getValue().getFrom());
+        assertEquals("office@example.com", message.getValue().getFrom());
         assertEquals("sender@example.com", message.getValue().getReplyTo());
     }
 
@@ -30,7 +31,7 @@ class ConsultationEmailServiceTests {
     void refusesToSendWhenSmtpConfigurationIsIncomplete() {
         JavaMailSender mailSender = mock(JavaMailSender.class);
         ConsultationEmailService service = new ConsultationEmailService(
-                mailSender, "", "smtp.example.com", 587, "");
+                mailSender, "", "", "smtp.example.com", 587, "", "");
 
         assertThrows(IllegalStateException.class,
                 () -> service.send("sender@example.com", "Consultation", "Please call me"));

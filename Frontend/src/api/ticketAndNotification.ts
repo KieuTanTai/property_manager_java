@@ -3,6 +3,14 @@ import {apiErrorMessage, networkErrorMessage} from "@/api/apiError"
 
 export type TicketType = "Review" | "Complaint" | "Violation" | "Feedback"
 export type NotificationType = "Violation" | "Ticket" | "Other"
+export const REALTIME_NOTIFICATION_EVENT = "app:realtime-notification"
+
+export type RealtimeNotificationEvent = {
+    notificationId: string
+    content: string
+    type: NotificationType
+    createdAt: string
+}
 
 export type TicketMediaModel = {
     ticketMediaId: number

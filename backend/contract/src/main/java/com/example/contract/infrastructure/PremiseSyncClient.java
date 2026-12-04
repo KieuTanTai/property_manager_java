@@ -2,7 +2,6 @@ package com.example.contract.infrastructure;
 
 import com.example.contract.application.PremiseSynchronizer;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.*;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import java.math.BigDecimal;

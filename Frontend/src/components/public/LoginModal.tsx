@@ -3,6 +3,27 @@ import {identityApi} from "@/api/identity.ts"
 import {ProcessingForm, usePopupTransition} from "../modules/shared"
 import type {LoginModalProps as Props} from "./types"
 
+type GoogleCredentialResponse = { credential?: string }
+type GoogleIdentityServices = {
+    accounts: {
+        id: {
+            initialize: (options: {
+                client_id: string
+                callback: (response: GoogleCredentialResponse) => void
+            }) => void
+            renderButton: (parent: HTMLElement, options: {
+                type: "standard"
+                theme: "outline"
+                size: "large"
+                text: "continue_with" | "signin_with"
+                shape: "rectangular"
+                width: number
+            }) => void
+        }
+    }
+}
+type GoogleIdentityWindow = Window & { google?: GoogleIdentityServices }
+
 export function LoginModal({onClose, onLogin, audience, initialMode}: Props) {
     const [mode, setMode] = useState<"login" | "register">(audience === "customer" ? initialMode : "login")
     const [email, setEmail] = useState("")
@@ -53,12 +74,15 @@ export function LoginModal({onClose, onLogin, audience, initialMode}: Props) {
         let active = true
         let pendingScript: HTMLScriptElement | null = null
         const renderButton = () => {
-            const google = (window as any).google
-            if (!active || !google?.accounts?.id || !googleButtonRef.current) return
+            const google = (window as GoogleIdentityWindow).google
+            if (!active || !google || !googleButtonRef.current) return
             google.accounts.id.initialize({
                 client_id: clientId,
-                callback: async (response: { credential?: string }) => {
-                    if (!response.credential) return setError("Google không trả về thông tin đăng nhập.")
+                callback: async (response) => {
+                    if (!response.credential) {
+                        setError("Google không trả về thông tin đăng nhập.")
+                        return
+                    }
                     setError(null)
                     setIsSubmitting(true)
                     try {
@@ -76,11 +100,14 @@ export function LoginModal({onClose, onLogin, audience, initialMode}: Props) {
                 size: "large",
                 text: audience === "customer" ? "continue_with" : "signin_with",
                 shape: "rectangular",
-                width: Math.min(360, googleButtonRef.current.clientWidth)
+                width: Math.max(1, Math.min(360, googleButtonRef.current.clientWidth))
             })
             setGoogleReady(true)
         }
-        const existing = (window as any).google
+        const handleScriptError = () => {
+            if (active) setError("Không tải được dịch vụ đăng nhập Google. Vui lòng thử lại.")
+        }
+        const existing = (window as GoogleIdentityWindow).google
         if (existing?.accounts?.id) renderButton()
         else {
             let script = document.querySelector<HTMLScriptElement>('script[src="https://accounts.google.com/gsi/client"]')
@@ -93,10 +120,12 @@ export function LoginModal({onClose, onLogin, audience, initialMode}: Props) {
             }
             pendingScript = script
             script.addEventListener("load", renderButton)
+            script.addEventListener("error", handleScriptError)
         }
         return () => {
             active = false
             pendingScript?.removeEventListener("load", renderButton)
+            pendingScript?.removeEventListener("error", handleScriptError)
         }
     }, [])
 

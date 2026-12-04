@@ -11,5 +11,5 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 @EnableCaching
 @EnableConfigurationProperties(IdentityRulesProperties.class)
 @EntityScan("com.example.identity.models")
-@EnableJpaRepositories("com.example.identity.infrastructure.persistence.repository")
+@EnableJpaRepositories("com.example.identity.repository")
 public class IdentityPersistenceConfiguration {}

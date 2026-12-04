@@ -3,6 +3,7 @@ import {identityApi} from "@/api/identity"
 import {LoginModal} from "./components/public/LoginModal"
 import {PublicHome} from "./components/public/PublicHome"
 import {ConsultationChatWidget} from "./components/public/ConsultationChatWidget"
+import {RealtimeNotificationListener} from "./components/notifications/RealtimeNotificationListener"
 import type {PublicPremise} from "@/api/premise"
 import type {UserSession} from "@/types/session"
 
@@ -229,6 +230,7 @@ export default function App() {
                                                      className="ml-1 font-semibold underline">Về trang chủ</button>
                 </div>
             )}
+            <RealtimeNotificationListener session={session}/>
             {path !== MANAGER_PATH && <ConsultationChatWidget premises={consultationPremises} session={session}
                                                               onLoginRequired={() => openCustomerAuth("login")}/>}
         </>

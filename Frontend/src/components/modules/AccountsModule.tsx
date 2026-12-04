@@ -419,7 +419,7 @@ export function AccountsModule({currentAccountId, roleCodes = [], permissionCode
         <div className="-m-8 flex min-h-[calc(100vh-49px)] flex-col bg-[#f8fafc]">
             <ModulePageHeader
                 title="Quản lý Định danh & Tài khoản"
-                description="Dữ liệu trực tiếp từ Identity API · tài khoản, vai trò và quyền"
+                description="Dữ liệu trực tiếp từ hệ thống · tài khoản, vai trò và quyền"
                 flush={false}
             />
 

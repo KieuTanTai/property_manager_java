@@ -103,7 +103,7 @@ export function Dashboard() {
     ].sort((a, b) => Date.parse(b.date) - Date.parse(a.date)).slice(0, 5)
 
     return <div>
-        <ModulePageHeader title="Tổng quan hệ thống" description="Số liệu được tải trực tiếp từ các API"/>
+        <ModulePageHeader title="Tổng quan hệ thống" description="Số liệu được tải trực tiếp từ hệ thống"/>
         {error && <p role="alert"
                      className="mb-4 rounded-lg border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
         <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
