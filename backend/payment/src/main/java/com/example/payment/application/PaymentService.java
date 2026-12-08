@@ -116,7 +116,12 @@ public class PaymentService {
         parameters.put("vnp_IpAddr", normalizeIpAddress(ipAddress));
         parameters.put("vnp_CreateDate", VNPAY_DATE.format(nowUtc.plusHours(7)));
         parameters.put("vnp_ExpireDate", VNPAY_DATE.format(expiresAt.plusHours(7)));
-        parameters.put("vnp_BankCode", resolveBankCode(bankCode));
+        String selectedBankCode = resolveBankCode(bankCode);
+        // VNPay expects this field to be omitted when the customer should choose a bank
+        // on the hosted checkout page. Sending the sentinel value "ANY" is not a bank code.
+        if (!"ANY".equals(selectedBankCode)) {
+            parameters.put("vnp_BankCode", selectedBankCode);
+        }
 
         String unsignedQuery = VnpaySignatureHelper.canonicalQuery(parameters);
         String secureHash = VnpaySignatureHelper.sign(parameters, settings.hashSecret());
@@ -169,24 +174,73 @@ public class PaymentService {
                 EPaymentStatus.SUCCEEDED);
         if (updated == 0) return new IpnResult(0, "Confirm Success");
 
-        Map<String, Object> event = new LinkedHashMap<>();
-        event.put("paymentTransactionId", transaction.getPaymentTransactionId());
-        event.put("paymentInvoiceId", transaction.getPaymentInvoiceId());
-        event.put("paymentAccountId", transaction.getPaymentAccountId());
-        event.put("paymentAmount", transaction.getPaymentAmount());
-        event.put("status", settlement.status().value());
-        event.put("payDate", settlement.payDate());
-        event.put("gatewayTransactionNumber", settlement.gatewayTransactionNumber());
-        event.put("bankCode", settlement.bankCode());
-        event.put("orderInfo", settlement.orderInfo());
-        outbox.save(new PaymentOutboxModel(
-                transaction.getPaymentTransactionId(),
-                transaction.getPaymentInvoiceId(),
-                "Payment" + settlement.status().value(),
-                objectMapper.writeValueAsString(event)));
+        saveSettlementOutbox(transaction, settlement);
         return new IpnResult(0, "Confirm Success");
     }
 
+    /**
+     * Settles a verified browser return for sandbox environments where VNPay IPN may not reach
+     * the local service. The return is never trusted without validating its signature and amount.
+     */
+    @Transactional
+    public boolean processBrowserReturn(MultiValueMap<String, String> query) {
+        if (query == null) return false;
+        String txnRef = queryValue(query, "vnp_TxnRef");
+        if (txnRef == null) return false;
+
+        PaymentTransactionModel transaction = transactions.findByPaymentTxnRef(txnRef).orElse(null);
+        if (transaction == null) return false;
+        if (transaction.isFinalized() && transaction.getPaymentStatus() != EPaymentStatus.EXPIRED) {
+            return transaction.isSucceeded();
+        }
+        if (!VnpaySignatureHelper.isValid(query, settings.hashSecret())
+                || !isAmountMatching(queryValue(query, "vnp_Amount"), transaction.getPaymentAmount())) {
+            return false;
+        }
+
+        String responseCode = queryValue(query, "vnp_ResponseCode");
+        boolean succeeded = responseCode == null || "00".equals(responseCode);
+        LocalDateTime payDate = null;
+        if (succeeded) {
+            String payDateText = queryValue(query, "vnp_PayDate");
+            payDate = parseBrowserReturnPayDate(payDateText);
+        }
+
+        String orderInfo = queryValue(query, "vnp_OrderInfo");
+        PaymentSettlement settlement = new PaymentSettlement(
+                succeeded ? EPaymentStatus.SUCCEEDED : EPaymentStatus.FAILED,
+                queryValue(query, "vnp_TransactionNo"),
+                queryValue(query, "vnp_BankCode"),
+                queryValue(query, "vnp_BankTranNo"),
+                responseCode,
+                queryValue(query, "vnp_TransactionStatus"),
+                queryValue(query, "vnp_CardType"),
+                orderInfo == null ? transaction.getPaymentOrderInfo() : orderInfo,
+                payDate);
+        int updated = transactions.settleByTxnRef(
+                txnRef,
+                settlement.status(),
+                settlement.gatewayTransactionNumber(),
+                settlement.bankCode(),
+                settlement.bankTranNo(),
+                settlement.responseCode(),
+                settlement.transactionStatusCode(),
+                settlement.cardType(),
+                settlement.orderInfo(),
+                settlement.payDate(),
+                LocalDateTime.now(ZoneOffset.UTC),
+                EPaymentStatus.PENDING,
+                EPaymentStatus.EXPIRED,
+                EPaymentStatus.SUCCEEDED);
+        if (updated == 0) {
+            return transactions.findByPaymentTxnRef(txnRef)
+                    .map(PaymentTransactionModel::isSucceeded)
+                    .orElse(false);
+        }
+
+        saveSettlementOutbox(transaction, settlement);
+        return succeeded;
+    }
     @Transactional(readOnly = true)
     public PaymentTransactionModel getById(UUID paymentTransactionId) {
         return transactions.findById(paymentTransactionId).orElse(null);
@@ -273,6 +327,39 @@ public class PaymentService {
                 EPaymentStatus.PENDING, EPaymentStatus.EXPIRED);
     }
 
+    private static String queryValue(MultiValueMap<String, String> query, String key) {
+        String value = query.getFirst(key);
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    private static LocalDateTime parseBrowserReturnPayDate(String payDateText) {
+        if (payDateText == null) return LocalDateTime.now(ZoneOffset.UTC);
+        try {
+            return LocalDateTime.ofInstant(
+                    LocalDateTime.parse(payDateText, VNPAY_DATE)
+                            .atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant(),
+                    ZoneOffset.UTC);
+        } catch (java.time.format.DateTimeParseException ex) {
+            return LocalDateTime.now(ZoneOffset.UTC);
+        }
+    }
+    private void saveSettlementOutbox(PaymentTransactionModel transaction, PaymentSettlement settlement) {
+        Map<String, Object> event = new LinkedHashMap<>();
+        event.put("paymentTransactionId", transaction.getPaymentTransactionId());
+        event.put("paymentInvoiceId", transaction.getPaymentInvoiceId());
+        event.put("paymentAccountId", transaction.getPaymentAccountId());
+        event.put("paymentAmount", transaction.getPaymentAmount());
+        event.put("status", settlement.status().value());
+        event.put("payDate", settlement.payDate());
+        event.put("gatewayTransactionNumber", settlement.gatewayTransactionNumber());
+        event.put("bankCode", settlement.bankCode());
+        event.put("orderInfo", settlement.orderInfo());
+        outbox.save(new PaymentOutboxModel(
+                transaction.getPaymentTransactionId(),
+                transaction.getPaymentInvoiceId(),
+                "Payment" + settlement.status().value(),
+                objectMapper.writeValueAsString(event)));
+    }
     private PaymentSettlement classifySettlement(
             MultiValueMap<String, String> query, PaymentTransactionModel transaction) {
         String responseCode = query.getFirst("vnp_ResponseCode");

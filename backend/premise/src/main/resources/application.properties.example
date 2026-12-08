@@ -12,3 +12,4 @@ spring.docker.compose.enabled=${SPRING_DOCKER_COMPOSE_ENABLED:false}
 spring.jpa.hibernate.ddl-auto=validate
 spring.jpa.open-in-view=false
 internal-api.key=${INTERNAL_API_KEY}
+chatbot.base-url=${CHATBOT_BASE_URL:http://localhost:8000}

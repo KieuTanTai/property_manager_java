@@ -20,6 +20,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.util.MultiValueMap;
+import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -90,20 +91,32 @@ public class PaymentController {
 
     @GetMapping("/return")
     public ResponseEntity<Void> paymentReturn(HttpServletRequest request) {
-        String query = request.getQueryString();
+        String txnRef = request.getParameter("vnp_TxnRef");
+        String failedUrl = frontendBaseUrl
+                + "/manager?invoicePayment=failed&module=invoices&invoiceTab=receipts";
+        if (txnRef == null || txnRef.isBlank()) return redirect(failedUrl);
+
+        MultiValueMap<String, String> query = new LinkedMultiValueMap<>();
+        request.getParameterMap().forEach((name, values) -> {
+            for (String value : values) query.add(name, value);
+        });
+
+        final boolean succeeded;
+        try {
+            succeeded = application.processBrowserReturn(query);
+        } catch (RuntimeException ex) {
+            LOGGER.error("VNPay browser return processing failed for transaction {}.", txnRef, ex);
+            return ResponseEntity.internalServerError().build();
+        }
+        if (!succeeded) return redirect(failedUrl);
+
+        String queryString = request.getQueryString();
         if (settings.callerResultUrl() != null && !settings.callerResultUrl().isBlank()) {
             return redirect(settings.callerResultUrl().replaceAll("/+$", "")
-                    + (query == null ? "" : "?" + query));
+                    + (queryString == null ? "" : "?" + queryString));
         }
-
-        String txnRef = request.getParameter("vnp_TxnRef");
-        String baseUrl = frontendBaseUrl;
-        if (txnRef == null || txnRef.isBlank()) {
-            return redirect(baseUrl + "/manager?invoicePayment=failed&module=invoices&invoiceTab=receipts");
-        }
-        return redirect(baseUrl + "/manager?invoicePayment=pending&txnRef="
-                + java.net.URLEncoder.encode(txnRef, java.nio.charset.StandardCharsets.UTF_8)
-                + "&module=invoices&invoiceTab=receipts");
+        return redirect(frontendBaseUrl
+                + "/manager?invoicePayment=success&module=invoices&invoiceTab=receipts");
     }
 
     @GetMapping("/{paymentTransactionId}")

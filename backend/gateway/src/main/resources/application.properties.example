@@ -10,3 +10,7 @@ gateway.modules.premise=${MODULE_PREMISE_URL:http://localhost:5038}
 gateway.modules.ticket-notification=${MODULE_TICKET_NOTIFICATION_URL:http://localhost:5000}
 gateway.internal-api-key=${INTERNAL_GATEWAY_API_KEY}
 gateway.request-timeout-seconds=60
+gateway.rate-limit.permit-limit=${GATEWAY_RATE_LIMIT_PERMIT_LIMIT:20}
+gateway.rate-limit.window-seconds=${GATEWAY_RATE_LIMIT_WINDOW_SECONDS:60}
+gateway.cors.allowed-origins=${CORS_ALLOWED_ORIGINS:http://localhost:8443,https://localhost:8443,https://property-manager.amplify.app}
+server.forward-headers-strategy=framework

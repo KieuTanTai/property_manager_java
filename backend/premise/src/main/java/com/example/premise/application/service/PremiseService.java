@@ -1,6 +1,7 @@
 package com.example.premise.application.service;
 
 import com.example.premise.application.usecase.PremiseUseCase;
+import com.example.premise.infrastructure.ChatbotPremiseCacheInvalidator;
 import com.example.premise.model.BusinessTypeModel;
 import com.example.premise.model.LocationModel;
 import com.example.premise.model.PremiseBusinessTypeId;
@@ -24,6 +25,7 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,16 +39,26 @@ public class PremiseService implements PremiseUseCase {
     private final PremiseMediaRepository images;
     private final PremiseBusinessTypeRepository premiseBusinessTypes;
     private final RentedPremiseRepository rentals;
+    private final ChatbotPremiseCacheInvalidator chatbotCacheInvalidator;
 
     public PremiseService(LocationRepository locations, PremiseRepository premises,
             BusinessTypeRepository businessTypes, PremiseMediaRepository images,
             PremiseBusinessTypeRepository premiseBusinessTypes, RentedPremiseRepository rentals) {
+        this(locations, premises, businessTypes, images, premiseBusinessTypes, rentals, null);
+    }
+
+    @Autowired
+    public PremiseService(LocationRepository locations, PremiseRepository premises,
+            BusinessTypeRepository businessTypes, PremiseMediaRepository images,
+            PremiseBusinessTypeRepository premiseBusinessTypes, RentedPremiseRepository rentals,
+            ChatbotPremiseCacheInvalidator chatbotCacheInvalidator) {
         this.locations = locations;
         this.premises = premises;
         this.businessTypes = businessTypes;
         this.images = images;
         this.premiseBusinessTypes = premiseBusinessTypes;
         this.rentals = rentals;
+        this.chatbotCacheInvalidator = chatbotCacheInvalidator;
     }
 
     @Override
@@ -164,6 +176,7 @@ public class PremiseService implements PremiseUseCase {
         }
         PremiseModel premise = premises.findById(id)
                 .orElseThrow(() -> notFound("Premise not found: " + id + "."));
+        boolean wasAvailable = premise.getPremiseStatus() == EPremiseStatus.AVAILABLE;
         requireId(locationId, "Location id is required.");
         if (!locations.existsById(locationId)) {
             throw notFound("Location not found: " + locationId + ".");
@@ -172,6 +185,9 @@ public class PremiseService implements PremiseUseCase {
         premise.update(cleanName, locationId, status, position, floor,
                 ModelFieldGuard.numericArea(area, "Premise area"),
                 optionalText(description, 100, "Premise description"), basePrice);
+        if (wasAvailable && status != EPremiseStatus.AVAILABLE) {
+            invalidateChatbotPremises(List.of(id));
+        }
         return premise;
     }
 
@@ -179,10 +195,14 @@ public class PremiseService implements PremiseUseCase {
     @Transactional
     public void deletePremise(UUID id) {
         PremiseModel premise = getPremise(id);
+        boolean wasAvailable = premise.getPremiseStatus() == EPremiseStatus.AVAILABLE;
         if (rentals.existsByPremiseId(id)) {
             throw conflict("Premise cannot be deleted while it is linked to a rental contract: " + id + ".");
         }
         premise.setPremiseStatus(EPremiseStatus.DELETED);
+        if (wasAvailable) {
+            invalidateChatbotPremises(List.of(id));
+        }
     }
 
     @Override
@@ -305,6 +325,7 @@ public class PremiseService implements PremiseUseCase {
         selected.forEach(premise -> premise.setPremiseStatus(EPremiseStatus.PENDING));
         rentals.saveAll(ids.stream().map(id -> new RentedPremiseModel(
                 new RentedPremiseId(contractId, id))).toList());
+        invalidateChatbotPremises(ids);
         return totalBasePrice;
     }
 
@@ -328,16 +349,29 @@ public class PremiseService implements PremiseUseCase {
         if (ids.isEmpty()) {
             return;
         }
-        premises.findAllById(ids).stream()
+        List<PremiseModel> linkedPremises = premises.findAllById(ids);
+        List<UUID> leavingAvailability = linkedPremises.stream()
+                .filter(premise -> premise.getPremiseStatus() == EPremiseStatus.AVAILABLE
+                        && status != EPremiseStatus.AVAILABLE)
+                .map(PremiseModel::getPremiseId)
+                .toList();
+        linkedPremises.stream()
                 .filter(premise -> premise.getPremiseStatus() != EPremiseStatus.MAINTENANCE
                         && premise.getPremiseStatus() != EPremiseStatus.DELETED)
                 .forEach(premise -> premise.setPremiseStatus(status));
+        invalidateChatbotPremises(leavingAvailability);
     }
 
     private void ensurePremiseExists(UUID id) {
         requireId(id, "Premise id is required.");
         if (!premises.existsById(id)) {
             throw notFound("Premise not found: " + id + ".");
+        }
+    }
+
+    private void invalidateChatbotPremises(List<UUID> premiseIds) {
+        if (chatbotCacheInvalidator != null) {
+            chatbotCacheInvalidator.removePremises(premiseIds);
         }
     }
 

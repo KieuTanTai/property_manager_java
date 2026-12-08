@@ -1,10 +1,12 @@
 package com.example.contract.presentation.controller;
 
 import com.example.contract.application.usecase.ContractManagementUseCase;
+import com.example.contract.infrastructure.ConsultationRateLimiter;
 import com.example.contract.model.*;
 import com.example.contract.presentation.dto.*;
 import com.example.shared.enums.EReceiptPaymentMethod;
 import com.example.shared.persistence.record.RecordBaseCursorPage;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -26,9 +28,13 @@ import java.util.function.Function;
 public class ContractController {
 
     private final ContractManagementUseCase contractUseCases;
+    private final ConsultationRateLimiter consultationRateLimiter;
 
-    public ContractController(ContractManagementUseCase contractUseCases) {
+    public ContractController(
+            ContractManagementUseCase contractUseCases,
+            ConsultationRateLimiter consultationRateLimiter) {
         this.contractUseCases = contractUseCases;
+        this.consultationRateLimiter = consultationRateLimiter;
     }
 
     @GetMapping({"/contracts", "/Contract"})
@@ -441,14 +447,28 @@ public class ContractController {
     }
 
     @PostMapping({"/contacts/consultation", "/Contact/consultation"})
-    public Map<String, String> sendConsultation(@Valid @RequestBody ConsultationRequest request) {
+    public ResponseEntity<Map<String, String>> sendConsultation(
+            @Valid @RequestBody ConsultationRequest request,
+            HttpServletRequest httpRequest) {
+        String clientIp = httpRequest.getRemoteAddr();
+        String forwardedFor = httpRequest.getHeader("X-Forwarded-For");
+        if (forwardedFor != null && !forwardedFor.isBlank()) {
+            clientIp = forwardedFor.split(",", 2)[0].trim();
+        }
+        if (!consultationRateLimiter.allow(clientIp)) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .body(Map.of("error", "Too many consultation requests. Please try again later."));
+        }
+        if (!request.phone().matches("^0[235789]\\d{8}$")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Phone number is invalid.");
+        }
         String recipientEmail = contractUseCases.sendConsultation(
                 request.name(),
                 request.phone(),
                 request.senderEmail(),
                 request.premiseName(),
                 request.message());
-        return Map.of("recipientEmail", recipientEmail);
+        return ResponseEntity.ok(Map.of("recipientEmail", recipientEmail));
     }
 
     private RecordBaseCursorPage<ContractDto> contractPage(

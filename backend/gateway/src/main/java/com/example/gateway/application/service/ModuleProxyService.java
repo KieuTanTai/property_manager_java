@@ -25,6 +25,7 @@ public class ModuleProxyService {
             "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "host", "content-length");
     private final RestTemplate client;
     private final ObjectMapper mapper;
+    private final GatewayRequestAuthorization requestAuthorization;
     private final String identityUrl;
     private final String contractUrl;
     private final String premiseUrl;
@@ -33,6 +34,7 @@ public class ModuleProxyService {
     private final String internalKey;
 
     public ModuleProxyService(ObjectMapper mapper,
+            GatewayRequestAuthorization requestAuthorization,
             @Value("${gateway.modules.identity}") String identityUrl,
             @Value("${gateway.modules.contract}") String contractUrl,
             @Value("${gateway.modules.premise}") String premiseUrl,
@@ -41,6 +43,7 @@ public class ModuleProxyService {
             @Value("${gateway.internal-api-key:}") String internalKey,
             @Value("${gateway.request-timeout-seconds:60}") int timeoutSeconds) {
         this.mapper = mapper;
+        this.requestAuthorization = requestAuthorization;
         this.identityUrl = identityUrl;
         this.contractUrl = contractUrl;
         this.premiseUrl = premiseUrl;
@@ -65,6 +68,7 @@ public class ModuleProxyService {
 
     public ResponseEntity<byte[]> forward(HttpServletRequest incoming) throws IOException {
         String path = incoming.getRequestURI().substring(incoming.getContextPath().length());
+        byte[] requestBody = null;
         if (!isPublic(incoming.getMethod(), path)) {
             String token = bearer(incoming.getHeader(HttpHeaders.AUTHORIZATION));
             if (token == null) {
@@ -82,6 +86,14 @@ public class ModuleProxyService {
             }
             if (authStatus.value() != 204) {
                 return json(HttpStatus.UNAUTHORIZED, "Access token is invalid.");
+            }
+            if (isTicketCreationPath(incoming.getMethod(), path)) {
+                requestBody = StreamUtils.copyToByteArray(incoming.getInputStream());
+            }
+            String rejection = requestAuthorization.rejection(
+                    incoming.getMethod(), path, requestBody == null ? new byte[0] : requestBody, token);
+            if (rejection != null) {
+                return json(HttpStatus.FORBIDDEN, rejection);
             }
             String accountId = subject(token);
             if (accountId == null || internalKey.isBlank()) {
@@ -115,7 +127,9 @@ public class ModuleProxyService {
             headers.set("X-Internal-Gateway-Key", internalKey);
         }
         try {
-            byte[] body = StreamUtils.copyToByteArray(incoming.getInputStream());
+            byte[] body = requestBody == null
+                    ? StreamUtils.copyToByteArray(incoming.getInputStream())
+                    : requestBody;
             HttpEntity<byte[]> entity = new HttpEntity<>(body.length == 0 ? null : body, headers);
             ResponseEntity<byte[]> response = client.exchange(target, HttpMethod.valueOf(incoming.getMethod()), entity, byte[].class);
             HttpHeaders responseHeaders = new HttpHeaders();
@@ -197,6 +211,12 @@ public class ModuleProxyService {
         }
         return method.equalsIgnoreCase("GET") && (normalized.equals("/api/contact")
                 || hasPathPrefix(normalized, "/api/premise") || hasPathPrefix(normalized, "/api/location"));
+    }
+
+    private static boolean isTicketCreationPath(String method, String path) {
+        String normalized = path.toLowerCase(Locale.ROOT);
+        return method.equalsIgnoreCase("POST")
+                && (normalized.equals("/api/ticket") || normalized.equals("/api/ticket/batch"));
     }
 
     private static boolean hasPathPrefix(String path, String prefix) {

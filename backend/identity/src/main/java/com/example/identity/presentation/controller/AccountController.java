@@ -57,6 +57,10 @@ public class AccountController {
 
     @GetMapping("/role")
     public ResponseEntity<?> byRole(@RequestParam String roleCode) {
+        if (roleCode == null || Arrays.stream(com.example.shared.enums.ESystemRoleCode.values())
+                .noneMatch(role -> role.name().equalsIgnoreCase(roleCode.trim()))) {
+            return bad("Role code is invalid.");
+        }
         List<RecordAccountProfileOption> result = accounts.getAccountsByRoleCode(roleCode).stream()
                 .map(a -> new RecordAccountProfileOption(a.getAccountId(), a.getEmail(), profiles.getByAccountIdOptional(a.getAccountId()).map(mapper::mapProfileResponse).orElse(null))).toList();
         return result.isEmpty() ? ResponseEntity.status(404).body(Map.of("error", "No accounts found.")) : ResponseEntity.ok(result);

@@ -77,12 +77,12 @@ export type MonthlyInvoiceModel = {
     invoicePaymentDate: string
     invoiceDueDate: string
     invoiceTotalAmount: number | null
-    invoiceViolationTotalAmount: number
+    invoiceViolationTotalAmount?: number
     invoiceStatus: InvoiceStatus
     invoiceCreatedAt: string
     invoiceUpdatedAt: string
     invoiceDetails: InvoiceDetailModel[]
-    invoiceViolations: InvoiceViolationModel[]
+    invoiceViolations?: InvoiceViolationModel[]
     invoiceReceipt: ReceiptModel | null
 }
 

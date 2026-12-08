@@ -491,6 +491,7 @@ export function InvoicesModule({roleCodes = [], permissionCodes = [], accountId,
             (detail) => detail.invoiceDetailInvoiceId === selected.invoiceId,
         )
         : []
+    const selectedViolations = selected?.invoiceViolations ?? []
     const availablePremiseIds =
         contractPremises.map((premise) => premise.premiseId).filter(
             (premiseId) =>
@@ -1207,10 +1208,10 @@ export function InvoicesModule({roleCodes = [], permissionCodes = [], accountId,
                             <div className="mb-3 flex items-center justify-between">
                                 <div><p className="text-sm font-bold text-gray-900">Vi phạm chưa xử lý</p>
                                     <p className="mt-0.5 text-xs text-gray-400">Các khoản phạt được tự động gắn theo hợp đồng khi lập hóa đơn</p></div>
-                                <span className="rounded bg-red-50 px-2 py-1 text-xs font-semibold text-red-700">{selected.invoiceViolations.length} khoản</span>
+                                <span className="rounded bg-red-50 px-2 py-1 text-xs font-semibold text-red-700">{selectedViolations.length} khoản</span>
                             </div>
                             <div className="max-h-64 overflow-auto rounded-xl [&_thead]:sticky [&_thead]:top-0 [&_thead]:z-10">
-                            <BaseTable rows={selected.invoiceViolations} getRowKey={(item) => item.violationId}
+                            <BaseTable rows={selectedViolations} getRowKey={(item) => item.violationId}
                                 emptyMessage="Không có vi phạm được cộng vào hóa đơn."
                                 tableClassName="w-full text-sm" rowClassName={() => "bg-red-50/40"}
                                 columns={[
@@ -1219,7 +1220,7 @@ export function InvoicesModule({roleCodes = [], permissionCodes = [], accountId,
                                     {key: "amount", header: "Tiền phạt", headerClassName: "px-3 py-3 text-right", cellClassName: "px-3 py-3 text-right font-mono font-semibold text-red-700", render: (item) => fmt(item.amount)},
                                 ]}/>
                             </div>
-                            <p className="mt-2 text-right text-sm font-semibold text-red-700">Tổng tiền phạt: {fmt(selected.invoiceViolationTotalAmount ?? selected.invoiceViolations.reduce((sum, item) => sum + item.amount, 0))}</p>
+                            <p className="mt-2 text-right text-sm font-semibold text-red-700">Tổng tiền phạt: {fmt(selected.invoiceViolationTotalAmount ?? selectedViolations.reduce((sum, item) => sum + item.amount, 0))}</p>
                         </section>
                     </div>
                         {!isCustomer && <div className="mt-4 rounded-xl border border-gray-100 bg-gray-50 p-4">
