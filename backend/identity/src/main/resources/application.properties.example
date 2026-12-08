@@ -34,3 +34,7 @@ identity.pagination.default-page-size=${IDENTITY_DEFAULT_PAGE_SIZE:20}
 identity.pagination.max-page-size=${IDENTITY_MAX_PAGE_SIZE:100}
 identity.internal-gateway-key=${INTERNAL_GATEWAY_API_KEY}
 identity.cors.allowed-origins=${CORS_ALLOWED_ORIGINS:http://localhost:8443,https://localhost:8443}
+cloudinary.cloud-name=${CLOUDINARY_CLOUD_NAME:}
+cloudinary.api-key=${CLOUDINARY_API_KEY:}
+cloudinary.api-secret=${CLOUDINARY_API_SECRET:}
+cloudinary.folder=${CLOUDINARY_FOLDER:property-manager}

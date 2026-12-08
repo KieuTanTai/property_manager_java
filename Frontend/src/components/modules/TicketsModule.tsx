@@ -322,7 +322,14 @@ export function TicketsModule({
         const selectedContent = ticketForm.content
         const selectedAccountId = ticketForm.accountId
         const done = await run(async () => {
-            const imageDataUrls: string[] = await Promise.all(selectedImages.map((file) => compressImageToDataUrl(file, "standard")))
+            const imageDataUrls: string[] = await Promise.all(selectedImages.map((file) => file.type.startsWith("video/")
+                ? new Promise<string>((resolve, reject) => {
+                    const reader = new FileReader()
+                    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Không thể đọc video."))
+                    reader.onerror = () => reject(new Error("Không thể đọc video."))
+                    reader.readAsDataURL(file)
+                })
+                : compressImageToDataUrl(file, "standard")))
             const created = await ticketApi.createTicket({
                 accountId: selectedAccountId,
                 content: selectedContent,
@@ -574,10 +581,10 @@ export function TicketsModule({
                         key={media.ticketMediaId} type="button" onClick={() => setImageToView({
                         urls: ticket.ticketMedias.map((item) => item.ticketMediaImageUrl),
                         index
-                    })} aria-label={`Xem ảnh ${index + 1} đính kèm`}
-                        className="h-20 w-20 overflow-hidden rounded-lg border border-slate-200 bg-slate-100"><img
-                        src={media.ticketMediaImageUrl} alt={`Ảnh ${index + 1} đính kèm ticket`}
-                        className="h-full w-full object-cover"/></button>)}</div>}
+                    })} aria-label={`Xem tệp ${index + 1} đính kèm`}
+                        className="h-20 w-20 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">{/\.(mp4|webm|mov)(\?|$)/i.test(media.ticketMediaImageUrl)
+                        ? <video src={media.ticketMediaImageUrl} aria-label={`Video ${index + 1} đính kèm ticket`} className="h-full w-full object-cover"/>
+                        : <img src={media.ticketMediaImageUrl} alt={`Ảnh ${index + 1} đính kèm ticket`} className="h-full w-full object-cover"/>}</button>)}</div>}
             </article>)}{!loadingTickets && !ticketLoadError && filteredTickets.length === 0 &&
                 <p className="rounded-xl border border-dashed border-slate-300 bg-white py-10 text-center text-sm text-slate-500">Không
                     có ticket.</p>}</div>
@@ -898,8 +905,8 @@ export function TicketsModule({
                     ...ticketForm,
                     content: event.target.value
                 })}/></FormField>
-                <FormField label="Ảnh đính kèm"><ImageAttachments files={ticketImages}
-                                                                  onChange={setTicketImages}/></FormField>
+                <FormField label="Tệp đính kèm"><ImageAttachments files={ticketImages}
+                                                                  onChange={setTicketImages} allowVideo/></FormField>
                 <div className="flex justify-end gap-2">
                     <button type="button" className={`${button} border border-slate-200`}
                             onClick={() => setModal(null)}>Hủy
@@ -917,9 +924,12 @@ export function TicketsModule({
                              className="fixed inset-0 z-[80] flex items-center justify-center bg-black/95 p-4">
             <button type="button" aria-label="Đóng ảnh" onClick={() => setImageToView(null)}
                     className="absolute right-5 top-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-3xl text-white">&times;</button>
-            <img src={imageToView.urls[imageToView.index]} alt={`Ảnh ${imageToView.index + 1} đính kèm ticket`}
-                 onClick={(event) => event.stopPropagation()}
-                 className="max-h-[calc(100vh-3rem)] max-w-[calc(100vw-3rem)] object-contain"/>
+            {/\.(mp4|webm|mov)(\?|$)/i.test(imageToView.urls[imageToView.index])
+                ? <video src={imageToView.urls[imageToView.index]} controls autoPlay onClick={(event) => event.stopPropagation()}
+                         className="max-h-[calc(100vh-3rem)] max-w-[calc(100vw-3rem)]"/>
+                : <img src={imageToView.urls[imageToView.index]} alt={`Ảnh ${imageToView.index + 1} đính kèm ticket`}
+                       onClick={(event) => event.stopPropagation()}
+                       className="max-h-[calc(100vh-3rem)] max-w-[calc(100vw-3rem)] object-contain"/>}
             {imageToView.urls.length > 1 && <>
                 <button type="button" aria-label="Ảnh trước" onClick={(event) => {
                     event.stopPropagation();

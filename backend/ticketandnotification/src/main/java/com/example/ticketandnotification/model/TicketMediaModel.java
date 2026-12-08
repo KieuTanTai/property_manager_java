@@ -26,7 +26,7 @@ public class TicketMediaModel {
     private java.util.UUID ticketMediaTicketId;
 
     @NotBlank
-    @Size(max = 410000)
+    @Size(max = 36_000_000)
     @Column(name = "ticket_media_image_url", nullable = false, columnDefinition = "LONGTEXT")
     private String ticketMediaImageUrl;
 

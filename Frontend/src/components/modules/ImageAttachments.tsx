@@ -16,8 +16,9 @@ function PreviewImage({file, onClick}: PreviewImageProps) {
     return <button type="button" onClick={onClick}
                    className="group relative h-20 w-20 overflow-hidden rounded-lg border border-slate-200 bg-slate-100"
                    aria-label={`Xem ảnh ${file.name}`}>
-        {url &&
-            <img src={url} alt={file.name} className="h-full w-full object-cover transition group-hover:scale-105"/>}
+        {url && (file.type.startsWith("video/")
+            ? <video src={url} aria-label={file.name} className="h-full w-full object-cover"/>
+            : <img src={url} alt={file.name} className="h-full w-full object-cover transition group-hover:scale-105"/>)}
     </button>
 }
 
@@ -28,7 +29,9 @@ function FullscreenImage({file}: FullscreenImageProps) {
         setUrl(objectUrl)
         return () => URL.revokeObjectURL(objectUrl)
     }, [file])
-    return <img src={url} alt={file.name} onClick={(event) => event.stopPropagation()}
+    return file.type.startsWith("video/")
+        ? <video src={url} controls autoPlay onClick={(event) => event.stopPropagation()} className="max-h-[calc(100vh-3rem)] max-w-[calc(100vw-3rem)]"/>
+        : <img src={url} alt={file.name} onClick={(event) => event.stopPropagation()}
                 className="max-h-[calc(100vh-3rem)] max-w-[calc(100vw-3rem)] object-contain"/>
 }
 
@@ -36,6 +39,7 @@ export function ImageAttachments({
                                      files,
                                      onChange,
                                      maxCount = defaultMaxImageCount,
+                                     allowVideo = false,
                                  }: ImageAttachmentsProps) {
     const [activeIndex, setActiveIndex] = useState<number | null>(null)
     const [error, setError] = useState<string | null>(null)
@@ -54,9 +58,16 @@ export function ImageAttachments({
     const addFiles = (selectedFiles: FileList | null) => {
         if (!selectedFiles) return
         const nextFiles = Array.from(selectedFiles)
-        const invalidFile = nextFiles.find((file) => !file.type.startsWith("image/") || file.size > maxImageSize)
+        const invalidFile = nextFiles.find((file) => {
+            const supportedImage = ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type)
+            const supportedVideo = allowVideo && ["video/mp4", "video/webm", "video/quicktime"].includes(file.type)
+            return (!supportedImage && !supportedVideo) || file.size > (supportedVideo ? 25 * 1024 * 1024 : maxImageSize)
+        })
         if (invalidFile) {
-            setError(invalidFile.size > maxImageSize ? "Dung lượng mỗi ảnh tối đa 10 MB." : "Chỉ hỗ trợ tệp hình ảnh.")
+            const isVideo = invalidFile.type.startsWith("video/")
+            setError(invalidFile.size > (isVideo ? 25 * 1024 * 1024 : maxImageSize)
+                ? (isVideo ? "Dung lượng mỗi video tối đa 25 MB." : "Dung lượng mỗi ảnh tối đa 10 MB.")
+                : (allowVideo ? "Chỉ hỗ trợ ảnh JPEG, PNG, WebP, GIF hoặc video MP4, WebM, MOV." : "Chỉ hỗ trợ tệp hình ảnh."))
             return
         }
         if (files.length + nextFiles.length > maxCount) {
@@ -71,14 +82,14 @@ export function ImageAttachments({
         <label
             className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
             <span className="material-symbols-outlined text-lg" aria-hidden="true">add_photo_alternate</span>
-            Thêm ảnh
-            <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple className="sr-only"
+            {allowVideo ? "Thêm ảnh hoặc video" : "Thêm ảnh"}
+            <input type="file" accept={allowVideo ? "image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime" : "image/jpeg,image/png,image/webp,image/gif"} multiple className="sr-only"
                    onChange={(event) => {
                        addFiles(event.currentTarget.files);
                        event.currentTarget.value = ""
                    }}/>
         </label>
-        <p className="text-xs text-slate-500">Có thể thêm tối đa {maxCount} ảnh, 10 MB mỗi ảnh.</p>
+        <p className="text-xs text-slate-500">Có thể thêm tối đa {maxCount} tệp{allowVideo ? ", ảnh tối đa 10 MB, video tối đa 25 MB." : " ảnh, 10 MB mỗi ảnh."}</p>
         {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
         {files.length > 0 && <div className="flex flex-wrap gap-2">
             {files.map((file, index) => <div key={`${file.name}-${file.lastModified}-${index}`} className="relative">

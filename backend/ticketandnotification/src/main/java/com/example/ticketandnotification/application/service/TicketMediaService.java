@@ -6,6 +6,12 @@ import com.example.ticketandnotification.application.dto.TicketDtos.TicketMediaR
 import com.example.ticketandnotification.application.dto.TicketDtos.UpdateTicketMediaRequest;
 import com.example.ticketandnotification.model.TicketMediaModel;
 import com.example.ticketandnotification.repository.TicketMediaRepository;
+import com.example.shared.model.helper.ImageDataUriGuard;
+import com.example.shared.storage.CloudinaryImageStorage;
+import java.util.Map;
+import java.util.Objects;
+import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -18,9 +24,16 @@ import org.springframework.web.server.ResponseStatusException;
 public class TicketMediaService implements TicketMediaUseCase {
     private static final UUID EMPTY_ID = new UUID(0, 0);
     private final TicketMediaRepository media;
+    private final CloudinaryImageStorage imageStorage;
 
     public TicketMediaService(TicketMediaRepository media) {
+        this(media, null);
+    }
+
+    @Autowired
+    public TicketMediaService(TicketMediaRepository media, CloudinaryImageStorage imageStorage) {
         this.media = media;
+        this.imageStorage = imageStorage;
     }
 
     @Override public List<TicketMediaResponse> getAll() {
@@ -50,7 +63,7 @@ public class TicketMediaService implements TicketMediaUseCase {
     public TicketMediaResponse create(CreateTicketMediaRequest request) {
         requireTicketId(request.ticketId());
         return TicketMediaResponse.from(media.save(
-                new TicketMediaModel(request.ticketId(), request.imageUrl())));
+                new TicketMediaModel(request.ticketId(), storeImage(request.imageUrl()))));
     }
 
     @Override
@@ -59,7 +72,7 @@ public class TicketMediaService implements TicketMediaUseCase {
         requireItems(requests);
         List<TicketMediaModel> items = requests.stream().map(request -> {
             requireTicketId(request.ticketId());
-            return new TicketMediaModel(request.ticketId(), request.imageUrl());
+            return new TicketMediaModel(request.ticketId(), storeImage(request.imageUrl()));
         }).toList();
         return media.saveAll(items).size();
     }
@@ -69,29 +82,61 @@ public class TicketMediaService implements TicketMediaUseCase {
     public TicketMediaResponse update(UpdateTicketMediaRequest request) {
         requirePositiveId(request.ticketMediaId());
         requireTicketId(request.ticketId());
-        if (!media.existsById(request.ticketMediaId())) throw notFound();
-        return TicketMediaResponse.from(media.save(new TicketMediaModel(
-                request.ticketMediaId(), request.ticketId(), request.imageUrl())));
+        TicketMediaModel previous = media.findById(request.ticketMediaId()).orElseThrow(TicketMediaService::notFound);
+        String previousUrl = previous.getTicketMediaImageUrl();
+        String storedUrl = storeImage(request.imageUrl());
+        TicketMediaResponse response = TicketMediaResponse.from(media.save(new TicketMediaModel(
+                request.ticketMediaId(), request.ticketId(), storedUrl)));
+        deleteAfterCommit(previousUrl, storedUrl);
+        return response;
     }
 
     @Override
     @Transactional
     public int updateBatch(List<UpdateTicketMediaRequest> requests) {
         requireItems(requests);
+        Map<Integer, String> previousUrls = media.findAllById(requests.stream()
+                        .map(UpdateTicketMediaRequest::ticketMediaId).toList()).stream()
+                .collect(Collectors.toMap(TicketMediaModel::getTicketMediaId,
+                        TicketMediaModel::getTicketMediaImageUrl));
         for (UpdateTicketMediaRequest request : requests) {
             requirePositiveId(request.ticketMediaId());
             requireTicketId(request.ticketId());
-            if (!media.existsById(request.ticketMediaId())) throw notFound();
+            if (!previousUrls.containsKey(request.ticketMediaId())) throw notFound();
         }
-        return media.saveAll(requests.stream().map(request -> new TicketMediaModel(
-                request.ticketMediaId(), request.ticketId(), request.imageUrl())).toList()).size();
+        List<TicketMediaModel> updated = requests.stream().map(request -> new TicketMediaModel(
+                request.ticketMediaId(), request.ticketId(), storeImage(request.imageUrl()))).toList();
+        int saved = media.saveAll(updated).size();
+        for (int index = 0; index < requests.size(); index++) {
+            deleteAfterCommit(previousUrls.get(requests.get(index).ticketMediaId()),
+                    updated.get(index).getTicketMediaImageUrl());
+        }
+        return saved;
     }
 
     @Override
     @Transactional
     public int deleteByTicket(UUID ticketId) {
         requireTicketId(ticketId);
-        return media.deleteByTicketMediaTicketId(ticketId);
+        List<TicketMediaModel> existing = media.findByTicketMediaTicketId(ticketId);
+        int deleted = media.deleteByTicketMediaTicketId(ticketId);
+        existing.forEach(item -> deleteAfterCommit(item.getTicketMediaImageUrl(), null));
+        return deleted;
+    }
+
+    private String storeImage(String imageUrl) {
+        if (imageUrl != null && imageUrl.regionMatches(true, 0, "data:video/", 0, 11)) {
+            return imageStorage == null
+                    ? com.example.shared.model.helper.VideoDataUriGuard.required(imageUrl, 25 * 1024 * 1024, "imageUrl")
+                    : imageStorage.storeVideo(imageUrl, "tickets", 25 * 1024 * 1024, "imageUrl");
+        }
+        return imageStorage == null
+                ? ImageDataUriGuard.required(imageUrl, 300 * 1024, "imageUrl")
+                : imageStorage.store(imageUrl, "tickets", 300 * 1024, "imageUrl");
+    }
+
+    private void deleteAfterCommit(String oldUrl, String newUrl) {
+        if (imageStorage != null && !Objects.equals(oldUrl, newUrl)) imageStorage.deleteAfterCommit(oldUrl);
     }
 
     private static void requireItems(List<?> requests) {

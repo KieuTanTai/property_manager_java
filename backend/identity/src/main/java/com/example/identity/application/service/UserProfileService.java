@@ -3,7 +3,10 @@ package com.example.identity.application.service;
 import com.example.identity.application.usecase.UserProfileUseCase;
 import com.example.identity.models.profile.UserProfileModel;
 import com.example.identity.repository.ProfileRepository;
+import com.example.shared.storage.CloudinaryImageStorage;
+import com.example.shared.model.helper.ImageDataUriGuard;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
@@ -13,9 +16,16 @@ import java.util.UUID;
 public class UserProfileService implements UserProfileUseCase {
 
     private final ProfileRepository profiles;
+    private final CloudinaryImageStorage imageStorage;
 
     public UserProfileService(ProfileRepository profiles) {
+        this(profiles, null);
+    }
+
+    @Autowired
+    public UserProfileService(ProfileRepository profiles, CloudinaryImageStorage imageStorage) {
         this.profiles = profiles;
+        this.imageStorage = imageStorage;
     }
 
     @Override
@@ -56,7 +66,18 @@ public class UserProfileService implements UserProfileUseCase {
         if (!profile.getAccountId().equals(accountId)) {
             throw new IllegalArgumentException("Profile was not found.");
         }
-        profile.update(update);
+        String previousAvatar = profile.getAvatarUrl();
+        String avatarUrl = update.avatarUrl();
+        if (imageStorage != null) {
+            avatarUrl = imageStorage.storeOptional(avatarUrl, "avatars", 200 * 1024, "avatarUrl");
+        } else if (avatarUrl != null && !avatarUrl.isBlank()) {
+            avatarUrl = ImageDataUriGuard.optionalAvatar(avatarUrl, "avatarUrl");
+        }
+        profile.update(new UserProfileModel.ProfileUpdate(update.firstName(), update.lastName(),
+                update.dateOfBirth(), update.userGender(), update.phoneNumber(), update.address(), avatarUrl));
+        if (imageStorage != null && !java.util.Objects.equals(previousAvatar, avatarUrl)) {
+            imageStorage.deleteAfterCommit(previousAvatar);
+        }
         return profiles.save(profile);
     }
 }

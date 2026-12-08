@@ -1,3 +1,4 @@
 com.example.shared.messaging.SharedRabbitMqConfiguration
 com.example.shared.caching.SharedCacheAutoConfiguration
 com.example.shared.configuration.SharedIdentityConfiguration
+com.example.shared.configuration.CloudinaryImageAutoConfiguration

@@ -19,6 +19,7 @@ import com.example.premise.repository.RentedPremiseRepository;
 import com.example.shared.enums.EPremiseStatus;
 import com.example.shared.model.helper.ImageDataUriGuard;
 import com.example.shared.model.helper.ModelFieldGuard;
+import com.example.shared.storage.CloudinaryImageStorage;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
@@ -40,6 +41,7 @@ public class PremiseService implements PremiseUseCase {
     private final PremiseBusinessTypeRepository premiseBusinessTypes;
     private final RentedPremiseRepository rentals;
     private final ChatbotPremiseCacheInvalidator chatbotCacheInvalidator;
+    private final CloudinaryImageStorage imageStorage;
 
     public PremiseService(LocationRepository locations, PremiseRepository premises,
             BusinessTypeRepository businessTypes, PremiseMediaRepository images,
@@ -47,11 +49,19 @@ public class PremiseService implements PremiseUseCase {
         this(locations, premises, businessTypes, images, premiseBusinessTypes, rentals, null);
     }
 
-    @Autowired
     public PremiseService(LocationRepository locations, PremiseRepository premises,
             BusinessTypeRepository businessTypes, PremiseMediaRepository images,
             PremiseBusinessTypeRepository premiseBusinessTypes, RentedPremiseRepository rentals,
             ChatbotPremiseCacheInvalidator chatbotCacheInvalidator) {
+        this(locations, premises, businessTypes, images, premiseBusinessTypes, rentals,
+                chatbotCacheInvalidator, null);
+    }
+
+    @Autowired
+    public PremiseService(LocationRepository locations, PremiseRepository premises,
+            BusinessTypeRepository businessTypes, PremiseMediaRepository images,
+            PremiseBusinessTypeRepository premiseBusinessTypes, RentedPremiseRepository rentals,
+            ChatbotPremiseCacheInvalidator chatbotCacheInvalidator, CloudinaryImageStorage imageStorage) {
         this.locations = locations;
         this.premises = premises;
         this.businessTypes = businessTypes;
@@ -59,6 +69,7 @@ public class PremiseService implements PremiseUseCase {
         this.premiseBusinessTypes = premiseBusinessTypes;
         this.rentals = rentals;
         this.chatbotCacheInvalidator = chatbotCacheInvalidator;
+        this.imageStorage = imageStorage;
     }
 
     @Override
@@ -209,8 +220,11 @@ public class PremiseService implements PremiseUseCase {
     @Transactional
     public PremiseMediaModel addImage(UUID premiseId, String imageUrl) {
         ensurePremiseExists(premiseId);
+        String storedUrl = imageStorage == null
+                ? ImageDataUriGuard.required(imageUrl, 300 * 1024, "imageUrl")
+                : imageStorage.store(imageUrl, "premises", 300 * 1024, "imageUrl");
         return images.save(new PremiseMediaModel(premiseId,
-                ImageDataUriGuard.required(imageUrl, 300 * 1024, "imageUrl")));
+                storedUrl));
     }
 
     @Override
@@ -225,7 +239,14 @@ public class PremiseService implements PremiseUseCase {
         if (!image.getPremiseMediaPremiseId().equals(premiseId)) {
             throw notFound("Premise image " + imageId + " does not belong to premise " + premiseId + ".");
         }
-        image.setPremiseMediaImageUrl(ImageDataUriGuard.required(imageUrl, 300 * 1024, "imageUrl"));
+        String previousUrl = image.getPremiseMediaImageUrl();
+        String storedUrl = imageStorage == null
+                ? ImageDataUriGuard.required(imageUrl, 300 * 1024, "imageUrl")
+                : imageStorage.store(imageUrl, "premises", 300 * 1024, "imageUrl");
+        image.setPremiseMediaImageUrl(storedUrl);
+        if (imageStorage != null && !java.util.Objects.equals(previousUrl, storedUrl)) {
+            imageStorage.deleteAfterCommit(previousUrl);
+        }
         return image;
     }
 
@@ -242,6 +263,7 @@ public class PremiseService implements PremiseUseCase {
             throw notFound("Premise image " + imageId + " does not belong to premise " + premiseId + ".");
         }
         images.delete(image);
+        if (imageStorage != null) imageStorage.deleteAfterCommit(image.getPremiseMediaImageUrl());
     }
 
     @Override

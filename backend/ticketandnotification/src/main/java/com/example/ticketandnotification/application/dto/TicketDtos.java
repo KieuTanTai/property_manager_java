@@ -65,10 +65,10 @@ public final class TicketDtos {
 
     public record CreateTicketMediaRequest(
             @NotNull UUID ticketId,
-            @NotBlank @Size(max = 410000) String imageUrl) { }
+            @NotBlank @Size(max = 36_000_000) String imageUrl) { }
 
     public record UpdateTicketMediaRequest(
             @NotNull @jakarta.validation.constraints.Positive Integer ticketMediaId,
             @NotNull UUID ticketId,
-            @NotBlank @Size(max = 410000) String imageUrl) { }
+            @NotBlank @Size(max = 36_000_000) String imageUrl) { }
 }
