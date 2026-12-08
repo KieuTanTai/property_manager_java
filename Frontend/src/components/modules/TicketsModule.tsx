@@ -1,18 +1,20 @@
 import type {SubmitEvent} from "react"
 import {useEffect, useMemo, useState} from "react"
-import debounce from "lodash.debounce"
 import {compressImageToDataUrl} from "@/utils/compressImage"
 import {identityApi} from "@/api/identity"
+import {subscribeToAppToasts} from "@/utils/appToast"
 import {accountName} from "@/scripts/identity"
+import {formatDateTime} from "@/scripts/format"
 import type {AccountProfileOption, UserProfileModel} from "@/types/identity"
-import {
-    type NotificationModel,
-    type NotificationType,
-    REALTIME_NOTIFICATION_EVENT,
-    ticketApi,
-    type TicketModel,
-    type TicketType
-} from "../../api/ticketAndNotification"
+import type {
+    NotificationModel,
+    NotificationRecipientRole,
+    NotificationType,
+    TicketImageViewerState,
+    TicketModel,
+    TicketType,
+} from "@/types/tickets"
+import {ticketApi} from "@/api/ticketAndNotification"
 import {APP_SETTINGS} from "@/config/appSettings"
 import {
     FormField,
@@ -24,6 +26,7 @@ import {
 } from "./shared"
 import {ImageAttachments} from "./ImageAttachments"
 import {hasRole} from "@/utils/authorization"
+import type {TicketsModuleProps} from "@/types/componentProps"
 
 const button = "rounded-lg px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50"
 const ticketTypes: TicketType[] = ["Review", "Complaint", "Violation", "Feedback"]
@@ -33,8 +36,13 @@ const ticketLabel: Record<TicketType, string> = {
     Violation: "Tố cáo",
     Feedback: "Phản hồi"
 }
+const ticketTypeBadgeClass: Record<TicketType, string> = {
+    Review: "bg-sky-50 text-sky-700 ring-sky-200",
+    Complaint: "bg-amber-50 text-amber-800 ring-amber-200",
+    Violation: "bg-rose-50 text-rose-700 ring-rose-200",
+    Feedback: "bg-violet-50 text-violet-700 ring-violet-200",
+}
 const notificationLabel: Record<NotificationType, string> = {Violation: "Vi phạm", Ticket: "Yêu cầu", Other: "Khác"}
-type NotificationRecipientRole = "Admin" | "Manager" | "Inspector" | "Employee" | "Customer"
 const notificationRoleLabel: Record<NotificationRecipientRole, string> = {
     Admin: "Admin",
     Manager: "Manager",
@@ -50,16 +58,11 @@ export function TicketsModule({
                                   ownOnly = false,
                                   canReadOwn = false,
                                   canCreateViolation = false,
+                                  notificationsAll = false,
                                   roleCodes = []
-                              }: {
-    accountId?: string;
-    customerMode?: boolean;
-    ownOnly?: boolean;
-    canReadOwn?: boolean;
-    canCreateViolation?: boolean;
-    roleCodes?: string[]
-}) {
-    const canViewTickets = !customerMode && (canReadOwn || canCreateViolation)
+                              }: TicketsModuleProps) {
+    const canCreateTicket = !customerMode && roleCodes.length > 0
+    const canViewTickets = !customerMode && (canReadOwn || canCreateTicket || canCreateViolation)
     const [tickets, setTickets] = useState<TicketModel[]>([])
     const [notifications, setNotifications] = useState<NotificationModel[]>([])
     const [accountDisplayNames, setAccountDisplayNames] = useState<Record<string, string>>({})
@@ -81,12 +84,11 @@ export function TicketsModule({
     const [modal, setModal] = useState<"tickets" | "notification" | null>(null)
     const [ticketForm, setTicketForm] = useState({accountId: "", content: "", type: "Feedback" as TicketType})
     const [profileIdInput, setProfileIdInput] = useState("")
-    const [debouncedProfileId, setDebouncedProfileId] = useState("")
     const [ticketProfile, setTicketProfile] = useState<UserProfileModel | null>(null)
-    const [profileLookup, setProfileLookup] = useState<"idle" | "waiting" | "loading" | "found" | "notFound" | "error">("idle")
+    const [profileLookup, setProfileLookup] = useState<"idle" | "loading" | "found" | "notFound" | "error">("idle")
     const [profileLookupError, setProfileLookupError] = useState<string | null>(null)
     const [ticketImages, setTicketImages] = useState<File[]>([])
-    const [imageToView, setImageToView] = useState<{ urls: string[]; index: number } | null>(null)
+    const [imageToView, setImageToView] = useState<TicketImageViewerState | null>(null)
     const [loadingTickets, setLoadingTickets] = useState(true)
     const [saving, setSaving] = useState(false)
     const [error, setError] = useState<string | null>(null)
@@ -97,6 +99,10 @@ export function TicketsModule({
     const [notificationContent, setNotificationContent] = useState("")
     const [notificationType, setNotificationType] = useState<NotificationType>("Other")
     const [selectedRecipientRoles, setSelectedRecipientRoles] = useState<NotificationRecipientRole[]>([])
+    const [selectedRecipientAccountIds, setSelectedRecipientAccountIds] = useState<string[]>([])
+    const [excludedRecipientAccountIds, setExcludedRecipientAccountIds] = useState<string[]>([])
+    const [recipientSearch, setRecipientSearch] = useState("")
+    const [recipientRoleFilter, setRecipientRoleFilter] = useState<NotificationRecipientRole | "all">("all")
     const [accountsByRecipientRole, setAccountsByRecipientRole] = useState<Partial<Record<NotificationRecipientRole, AccountProfileOption[]>>>({})
     const [loadingRecipientAccounts, setLoadingRecipientAccounts] = useState(false)
     const [recipientAccountsError, setRecipientAccountsError] = useState<string | null>(null)
@@ -108,10 +114,6 @@ export function TicketsModule({
         return []
     }, [roleCodes])
     const canCreateNotification = customerMode && Boolean(accountId) && allowedRecipientRoles.length > 0
-    const updateDebouncedProfileId = useMemo(
-        () => debounce(setDebouncedProfileId, APP_SETTINGS.debounceDelayMs),
-        [],
-    )
 
     useEffect(() => {
         let isCurrent = true
@@ -145,34 +147,26 @@ export function TicketsModule({
     }, [accountNameReload])
 
     useEffect(() => {
-        if (!customerMode) return
-        const refreshNotifications = () => setNotificationReload((current) => current + 1)
-        window.addEventListener(REALTIME_NOTIFICATION_EVENT, refreshNotifications)
-        return () => window.removeEventListener(REALTIME_NOTIFICATION_EVENT, refreshNotifications)
-    }, [customerMode])
-
-    useEffect(() => () => updateDebouncedProfileId.cancel(), [updateDebouncedProfileId])
-    useEffect(() => {
-        updateDebouncedProfileId(profileIdInput)
-    }, [profileIdInput, updateDebouncedProfileId])
+        if (!accountId) return
+        return subscribeToAppToasts((toast) => {
+            if (toast.kind === "notification") setNotificationReload((current) => current + 1)
+        })
+    }, [accountId])
 
     useEffect(() => {
-        if (modal !== "tickets" || ticketForm.type !== "Violation") {
+        if (modal !== "tickets") {
             setTicketProfile(null)
             setProfileLookup("idle")
             setProfileLookupError(null)
             return
         }
 
-        const identityCode = profileIdInput.trim()
-        if (!/^\d{12}$/.test(identityCode)) {
+        if (!accountId) {
             setTicketProfile(null)
-            setProfileLookup(identityCode ? "waiting" : "idle")
-            setProfileLookupError(null)
-            return
-        }
-        if (identityCode !== debouncedProfileId.trim()) {
-            setProfileLookup("waiting")
+            setProfileIdInput("")
+            setTicketForm((current) => ({...current, accountId: ""}))
+            setProfileLookup("notFound")
+            setProfileLookupError("Không xác định được tài khoản đang đăng nhập.")
             return
         }
 
@@ -180,9 +174,12 @@ export function TicketsModule({
         setProfileLookup("loading")
         setTicketProfile(null)
         setProfileLookupError(null)
-        void identityApi.getProfileByIdentityCode(identityCode).then((profile) => {
+        setTicketForm((current) => ({...current, accountId}))
+        void identityApi.getProfileByAccountId(accountId).then((profile) => {
             if (!isCurrent) return
             setTicketProfile(profile)
+            setProfileIdInput(profile.userProfileId)
+            setTicketForm((current) => ({...current, accountId: profile.userProfileAccountId || accountId}))
             setProfileLookup(profile.userProfileAccountId ? "found" : "notFound")
         }).catch((cause: unknown) => {
             if (!isCurrent) return
@@ -198,7 +195,7 @@ export function TicketsModule({
         return () => {
             isCurrent = false
         }
-    }, [debouncedProfileId, modal, profileIdInput, ticketForm.type])
+    }, [accountId, modal])
 
     useEffect(() => {
         if (customerMode || !canViewTickets) {
@@ -210,7 +207,8 @@ export function TicketsModule({
         setLoadingTickets(true)
         setTicketLoadError(null)
         void ticketApi.tickets().then((items) => {
-            if (isCurrent) setTickets(items)
+            if (isCurrent) setTickets([...items].sort((left, right) =>
+                Date.parse(right.ticketCreatedAt) - Date.parse(left.ticketCreatedAt)))
         }).catch((cause: unknown) => {
             if (!isCurrent) return
             setTickets([])
@@ -239,7 +237,10 @@ export function TicketsModule({
         let isCurrent = true
         setLoadingNotifications(true)
         setNotificationLoadError(null)
-        void ticketApi.notificationsByRecipient(accountId).then((items) => {
+        const loadNotifications = notificationsAll
+            ? ticketApi.notifications()
+            : ticketApi.notificationsByRecipient(accountId)
+        void loadNotifications.then((items) => {
             if (isCurrent) {
                 setNotifications([...items].sort((left, right) =>
                     Date.parse(right.notificationCreatedAt) - Date.parse(left.notificationCreatedAt)))
@@ -254,7 +255,7 @@ export function TicketsModule({
         return () => {
             isCurrent = false
         }
-    }, [accountId, customerMode, notificationReload])
+    }, [accountId, customerMode, notificationReload, notificationsAll])
 
     useEffect(() => {
         if (modal !== "notification") return
@@ -313,12 +314,19 @@ export function TicketsModule({
     const createTicket = async (event: SubmitEvent<HTMLFormElement>) => {
         event.preventDefault()
         const selectedImages = ticketImages
+        const submittedType = new FormData(event.currentTarget).get("type")
+        if (typeof submittedType !== "string" || !ticketTypes.includes(submittedType as TicketType)) {
+            setError("Vui lòng chọn loại yêu cầu hợp lệ.")
+            return
+        }
+        const selectedContent = ticketForm.content
+        const selectedAccountId = ticketForm.accountId
         const done = await run(async () => {
             const imageDataUrls: string[] = await Promise.all(selectedImages.map((file) => compressImageToDataUrl(file, "standard")))
             const created = await ticketApi.createTicket({
-                accountId: ticketForm.accountId,
-                content: ticketForm.content,
-                type: ticketForm.type
+                accountId: selectedAccountId,
+                content: selectedContent,
+                type: submittedType as TicketType
             })
             let ticketMedias = created.ticketMedias ?? []
             if (selectedImages.length > 0) {
@@ -342,9 +350,36 @@ export function TicketsModule({
                 item.notificationId === updated.notificationId ? updated : item))
         }, "Đã đánh dấu thông báo đã đọc.")
     }
-    const recipientAccountIds = [...new Set(selectedRecipientRoles.flatMap((role) =>
-        accountsByRecipientRole[role]?.map((account) => account.accountId) ?? [],
-    ))]
+    const recipientAccounts = useMemo(() => {
+        const byAccountId = new Map<string, { account: AccountProfileOption; roles: NotificationRecipientRole[] }>()
+        for (const role of allowedRecipientRoles) {
+            for (const account of accountsByRecipientRole[role] ?? []) {
+                const existing = byAccountId.get(account.accountId)
+                if (existing) existing.roles.push(role)
+                else byAccountId.set(account.accountId, {account, roles: [role]})
+            }
+        }
+        return [...byAccountId.values()]
+    }, [accountsByRecipientRole, allowedRecipientRoles])
+    const normalizedRecipientSearch = recipientSearch.trim().toLocaleLowerCase()
+    const filteredRecipientAccounts = recipientAccounts.filter(({account, roles}) => {
+        if (recipientRoleFilter !== "all" && !roles.includes(recipientRoleFilter)) return false
+        if (!normalizedRecipientSearch) return true
+        const profile = account.userProfile
+        const searchable = [
+            account.accountEmail,
+            account.accountId,
+            profile?.userProfileId,
+            profile?.userProfileFirstName,
+            profile?.userProfileLastName,
+        ].filter(Boolean).join(" ").toLocaleLowerCase()
+        return searchable.includes(normalizedRecipientSearch)
+    })
+    const recipientAccountIds = [...new Set([
+        ...selectedRecipientRoles.flatMap((role) => accountsByRecipientRole[role]?.map((account) => account.accountId) ?? [])
+            .filter((id) => !excludedRecipientAccountIds.includes(id)),
+        ...selectedRecipientAccountIds,
+    ])]
     const createNotification = async (event: SubmitEvent<HTMLFormElement>) => {
         event.preventDefault()
         if (!accountId || recipientAccountIds.length === 0) return
@@ -367,6 +402,10 @@ export function TicketsModule({
             setNotificationContent("")
             setNotificationType("Other")
             setSelectedRecipientRoles([])
+            setSelectedRecipientAccountIds([])
+            setExcludedRecipientAccountIds([])
+            setRecipientSearch("")
+            setRecipientRoleFilter("all")
             setModal(null)
         }
     }
@@ -434,11 +473,10 @@ export function TicketsModule({
                 ? `${unreadNotificationCount} thông báo chưa đọc`
                 : `${accountTickets.filter((ticket) => !ticket.ticketIsResolved).length} ticket chưa xử lý`}
         >
-            {canCreateViolation && <div className="flex gap-2">
+            {canCreateTicket && <div className="flex gap-2">
                 <button className={`${button} bg-blue-600 text-white hover:bg-blue-700`} onClick={() => {
-                    setTicketForm({accountId: "", content: "", type: "Violation"});
+                    setTicketForm({accountId: accountId ?? "", content: "", type: "Feedback"});
                     setProfileIdInput("")
-                    setDebouncedProfileId("")
                     setTicketProfile(null)
                     setProfileLookup("idle")
                     setProfileLookupError(null)
@@ -452,6 +490,10 @@ export function TicketsModule({
                                                   setNotificationContent("")
                                                   setNotificationType("Other")
                                                   setSelectedRecipientRoles([])
+                                                  setSelectedRecipientAccountIds([])
+                                                  setExcludedRecipientAccountIds([])
+                                                  setRecipientSearch("")
+                                                  setRecipientRoleFilter("all")
                                                   setModal("notification")
                                               }}>
                 Tạo thông báo
@@ -478,15 +520,17 @@ export function TicketsModule({
                         onClick={() => setTicketReload((current) => current + 1)}>Thử tải lại
                 </button>
             </div>}
-            <div className="mb-4 flex flex-wrap items-center gap-3">
-                <div
-                    className="flex gap-1 rounded-lg bg-slate-100 p-1 w-fit">{(["all", "open", "resolved"] as const).map((item) =>
+            <div className="mb-5 flex flex-wrap items-end justify-between gap-3 border-b border-slate-200">
+                <div role="tablist" aria-label="Lọc trạng thái yêu cầu"
+                     className="flex min-w-0 gap-1 overflow-x-auto">
+                    {(["all", "open", "resolved"] as const).map((item) =>
                     <button key={item} onClick={() => {
                         setFilter(item)
                         setTicketPage(1)
                     }}
-                            className={`rounded-md px-3 py-1.5 text-xs font-medium ${filter === item ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>{item === "all" ? "Tất cả" : item === "open" ? "Chưa xử lý" : "Đã xử lý"}</button>)}</div>
-                <label className="flex items-center gap-2 text-sm text-slate-600">
+                            role="tab" aria-selected={filter === item}
+                            className={`whitespace-nowrap border-b-2 px-4 py-3 text-sm font-semibold transition-colors ${filter === item ? "border-blue-600 text-blue-700" : "border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800"}`}>{item === "all" ? "Tất cả" : item === "open" ? "Chưa xử lý" : "Đã xử lý"}</button>)}</div>
+                <label className="mb-2 flex items-center gap-2 text-sm text-slate-600">
                     <span>Loại yêu cầu</span>
                     <select className={selectCls} aria-label="Lọc theo loại yêu cầu"
                             value={ticketTypeFilter}
@@ -506,22 +550,25 @@ export function TicketsModule({
                 <div className="flex items-start justify-between gap-4">
                     <div className="min-w-0 flex-1">
                         <div className="mb-2 flex flex-wrap items-center gap-2"><span
-                            className="rounded-md bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700">{ticketLabel[ticket.ticketType]}</span><span
+                            className={`rounded-md px-2 py-1 text-xs font-semibold ring-1 ring-inset ${ticketTypeBadgeClass[ticket.ticketType]}`}>{ticketLabel[ticket.ticketType]}</span><span
                             className="font-mono text-xs text-slate-400">{ticket.ticketId}</span><span
                             className="text-xs text-slate-500">Người yêu cầu: {accountDisplayName(ticket.ticketAccountId)}</span></div>
                         <p className="whitespace-pre-wrap text-sm text-slate-800">{ticket.ticketContent}</p><p
                         className="mt-2 text-xs text-slate-400">Tạo
-                        lúc {new Date(ticket.ticketCreatedAt).toLocaleString("vi-VN")}</p>
+                        lúc {formatDateTime(ticket.ticketCreatedAt)}</p>
                     </div>
                     {ticket.ticketIsResolved ?
                         <span className="rounded-md bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700">Đã xử lý</span> :
-                        !ownOnly && <button className={`${button} bg-blue-600 text-white`} disabled={saving}
-                                            onClick={() => void run(async () => {
-                                                const updated = await ticketApi.updateTicket(ticket, true)
-                                                setTickets((current) => current.map((item) => item.ticketId === updated.ticketId
-                                                    ? {...updated, ticketMedias: item.ticketMedias}
-                                                    : item))
-                                            }, "Đã xử lý ticket.")}>Đánh dấu xử lý</button>}</div>
+                        <div className="flex flex-col items-end gap-2">
+                            <span className="rounded-md bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800">Chưa xử lý</span>
+                            {!ownOnly && <button className={`${button} bg-blue-600 text-white`} disabled={saving}
+                                                 onClick={() => void run(async () => {
+                                                     const updated = await ticketApi.updateTicket(ticket, true)
+                                                     setTickets((current) => current.map((item) => item.ticketId === updated.ticketId
+                                                         ? {...updated, ticketMedias: item.ticketMedias}
+                                                         : item))
+                                                 }, "Đã xử lý ticket.")}>Đánh dấu xử lý</button>}
+                        </div>}</div>
                 {ticket.ticketMedias.length > 0 &&
                     <div className="mt-3 flex flex-wrap gap-2">{ticket.ticketMedias.map((media, index) => <button
                         key={media.ticketMediaId} type="button" onClick={() => setImageToView({
@@ -594,18 +641,20 @@ export function TicketsModule({
                                       onClick={() => setNotificationReload((current) => current + 1)}>Thử tải
                     lại</button>}
             </div>}
-            <div className="mb-4 flex flex-wrap items-center gap-3">
-                <div className="flex w-fit gap-1 rounded-lg bg-slate-100 p-1">
+            <div className="mb-5 flex flex-wrap items-end justify-between gap-3 border-b border-slate-200">
+                <div role="tablist" aria-label="Lọc trạng thái thông báo"
+                     className="flex min-w-0 gap-1 overflow-x-auto">
                     {(["all", "unread", "read"] as const).map((item) =>
                         <button key={item} type="button" onClick={() => {
                             setNotificationFilter(item)
                             setNotificationPage(1)
                         }}
-                                className={`rounded-md px-3 py-1.5 text-xs font-medium ${notificationFilter === item ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>
+                                role="tab" aria-selected={notificationFilter === item}
+                                className={`whitespace-nowrap border-b-2 px-4 py-3 text-sm font-semibold transition-colors ${notificationFilter === item ? "border-blue-600 text-blue-700" : "border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-800"}`}>
                             {item === "all" ? "Tất cả" : item === "unread" ? "Chưa đọc" : "Đã đọc"}
                         </button>)}
                 </div>
-                <label className="flex items-center gap-2 text-sm text-slate-600">
+                <label className="mb-2 flex items-center gap-2 text-sm text-slate-600">
                     <span>Loại thông báo</span>
                     <select className={selectCls} aria-label="Lọc theo loại thông báo"
                             value={notificationTypeFilter}
@@ -632,7 +681,7 @@ export function TicketsModule({
                                     className="text-xs text-slate-500">Người gửi: {accountDisplayName(item.notificationSenderAccountId)}</span>
                                 </div>
                                 <p className="text-sm text-slate-800">{item.notificationContent}</p><p
-                                className="mt-2 text-xs text-slate-500">{new Date(item.notificationCreatedAt).toLocaleString("vi-VN")}</p>
+                                className="mt-2 text-xs text-slate-500">{formatDateTime(item.notificationCreatedAt)}</p>
                             </div>
                             {item.notificationIsRead ? <span className="text-xs text-slate-400">Đã đọc</span> :
                                 <button className={`${button} bg-slate-900 text-white`} disabled={saving}
@@ -743,6 +792,69 @@ export function TicketsModule({
                         <p className="mt-2 text-xs text-slate-500">
                             Tổng người nhận: {recipientAccountIds.length} tài khoản
                         </p>
+                        <div className="mt-4 rounded-xl border border-slate-200 p-3">
+                            <div className="flex flex-col gap-2 sm:flex-row">
+                                <input
+                                    className={`${inputCls} min-w-0 flex-1`}
+                                    value={recipientSearch}
+                                    onChange={(event) => setRecipientSearch(event.target.value)}
+                                    placeholder="Tìm theo Gmail, mã hồ sơ hoặc tên"
+                                    aria-label="Tìm người nhận theo Gmail, mã hồ sơ hoặc tên"
+                                />
+                                <select
+                                    className={`${selectCls} sm:w-48`}
+                                    value={recipientRoleFilter}
+                                    onChange={(event) => setRecipientRoleFilter(event.target.value as NotificationRecipientRole | "all")}
+                                    aria-label="Lọc người nhận theo vai trò"
+                                >
+                                    <option value="all">Tất cả vai trò</option>
+                                    {allowedRecipientRoles.map((role) => <option key={role} value={role}>{notificationRoleLabel[role]}</option>)}
+                                </select>
+                            </div>
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-xs text-slate-500">Hoặc chọn người nhận riêng lẻ theo kết quả lọc.</p>
+                                <div className="flex gap-2">
+                                    <button type="button" className="text-xs font-semibold text-blue-700 hover:underline"
+                                            onClick={() => setSelectedRecipientAccountIds((current) => [...new Set([...current, ...filteredRecipientAccounts.map(({account}) => account.accountId)])])}
+                                            disabled={!filteredRecipientAccounts.length}>Chọn tất cả kết quả</button>
+                                    <button type="button" className="text-xs font-semibold text-slate-600 hover:underline"
+                                            onClick={() => setSelectedRecipientAccountIds([])}>Bỏ chọn cá nhân</button>
+                                </div>
+                            </div>
+                            {loadingRecipientAccounts ? (
+                                <p className="py-4 text-center text-sm text-slate-500">Đang tải người nhận...</p>
+                            ) : recipientAccountsError ? null : filteredRecipientAccounts.length === 0 ? (
+                                <p className="py-4 text-center text-sm text-slate-500">Không tìm thấy tài khoản phù hợp.</p>
+                            ) : <ul className="mt-2 max-h-52 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-100">
+                                {filteredRecipientAccounts.map(({account, roles}) => {
+                                    const profile = account.userProfile
+                                    const name = [profile?.userProfileFirstName, profile?.userProfileLastName].filter(Boolean).join(" ")
+                                    const isRoleSelected = roles.some((role) => selectedRecipientRoles.includes(role))
+                                    const checked = (isRoleSelected && !excludedRecipientAccountIds.includes(account.accountId))
+                                        || selectedRecipientAccountIds.includes(account.accountId)
+                                    return <li key={account.accountId}>
+                                        <label className="flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-slate-50">
+                                            <input type="checkbox" checked={checked}
+                                                   onChange={(event) => {
+                                                       const isChecked = event.target.checked
+                                                       setSelectedRecipientAccountIds((current) => isChecked
+                                                           ? [...new Set([...current, account.accountId])]
+                                                           : current.filter((id) => id !== account.accountId))
+                                                       setExcludedRecipientAccountIds((current) => isChecked
+                                                           ? current.filter((id) => id !== account.accountId)
+                                                           : isRoleSelected ? [...new Set([...current, account.accountId])] : current)
+                                                   }}/>
+                                            <span className="min-w-0 flex-1">
+                                                <span className="block truncate text-sm font-medium text-slate-800">{account.accountEmail}</span>
+                                                <span className="block truncate text-xs text-slate-500">{name || "Chưa có hồ sơ"} · Hồ sơ: {profile?.userProfileId ?? "Chưa liên kết"}</span>
+                                            </span>
+                                            <span className="shrink-0 text-xs text-slate-500">{roles.map((role) => notificationRoleLabel[role]).join(", ")}</span>
+                                        </label>
+                                    </li>
+                                })}
+                            </ul>}
+                            <p className="mt-2 text-xs text-slate-500">Đã chọn riêng: {selectedRecipientAccountIds.length} tài khoản</p>
+                        </div>
                     </fieldset>
                     <div className="flex justify-end gap-2">
                         <button type="button" className={`${button} border border-slate-200`}
@@ -760,18 +872,8 @@ export function TicketsModule({
         {modal === "tickets" && <Modal title="Tạo ticket" onClose={() => setModal(null)}>
             <ProcessingForm processing={saving} onSubmit={createTicket}>
                 <FormField label="Mã hồ sơ người dùng">
-                    <input className={inputCls} required inputMode="numeric" maxLength={12}
-                           placeholder="Nhập mã hồ sơ 12 chữ số"
-                           value={profileIdInput}
-                           onChange={(event) => {
-                               const value = event.target.value.replace(/\D/g, "").slice(0, 12)
-                               setProfileIdInput(value)
-                               setTicketProfile(null)
-                               setTicketForm((current) => ({...current, accountId: ""}))
-                           }}/>
-                    <p className="mt-1 text-xs text-slate-500">Nhập mã hồ sơ đã tồn tại để tra cứu tài khoản.</p>
-                    {profileLookup === "waiting" &&
-                        <p role="status" className="mt-1 text-xs text-slate-500">Nhập đủ 12 chữ số để tra cứu...</p>}
+                    <input className={inputCls} readOnly disabled value={profileIdInput}
+                           placeholder="Đang lấy mã hồ sơ của bạn..."/>
                     {profileLookup === "loading" &&
                         <p role="status" className="mt-1 text-xs text-slate-500">Đang kiểm tra hồ sơ...</p>}
                     {profileLookup === "notFound" &&
@@ -779,25 +881,16 @@ export function TicketsModule({
                     {profileLookupError &&
                         <p role="alert" className="mt-1 text-xs text-red-600">{profileLookupError}</p>}
                 </FormField>
-                <FormField label="Tài khoản của hồ sơ">
-                    <select className={selectCls} required aria-label="Chọn tài khoản của hồ sơ"
-                            value={ticketForm.accountId}
-                            disabled={profileLookup !== "found" || !ticketProfile?.userProfileAccountId}
-                            onChange={(event) => setTicketForm((current) => ({
-                                ...current,
-                                accountId: event.target.value
-                            }))}>
-                        <option value="">Chọn tài khoản</option>
-                        {ticketProfile?.userProfileAccountId && <option value={ticketProfile.userProfileAccountId}>
-                            {ticketProfile.userProfileId} — {ticketProfile.userProfileAccountId}
-                        </option>}
-                    </select>
+                <FormField label="Tài khoản">
+                    <input className={inputCls} disabled readOnly value={ticketForm.accountId}
+                           placeholder="Đang lấy tài khoản của bạn..."/>
                 </FormField>
-                <FormField label="Loại ticket"><select className={selectCls} value={ticketForm.type} disabled
-                                                       onChange={(event) => setTicketForm({
-                                                           ...ticketForm,
+                <FormField label="Loại ticket"><select className={selectCls} name="type" required
+                                                       value={ticketForm.type}
+                                                       onChange={(event) => setTicketForm((current) => ({
+                                                           ...current,
                                                            type: event.target.value as TicketType
-                                                       })}>{(canCreateViolation ? ["Violation"] as TicketType[] : ticketTypes).map((type) =>
+                                                       }))}>{ticketTypes.filter((type) => type !== "Violation" || canCreateViolation).map((type) =>
                     <option key={type}
                             value={type}>{ticketLabel[type]}</option>)}</select></FormField>
                 <FormField label="Nội dung"><textarea className={inputCls} required maxLength={255} rows={4}

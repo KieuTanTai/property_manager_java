@@ -17,6 +17,7 @@
         <module>premise</module>
         <module>contract</module>
         <module>ticketandnotification</module>
+        <module>payment</module>
     </modules>
 
     <groupId>com.example</groupId>

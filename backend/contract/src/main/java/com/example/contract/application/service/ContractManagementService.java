@@ -21,6 +21,7 @@ import java.time.ZoneOffset;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -90,22 +91,20 @@ public class ContractManagementService implements ContractManagementUseCase {
             ContractModel contract, List<UUID> regulationIds, List<UUID> premiseIds) {
         requireNonEmptyId(contract.getContractAccountId(), "Account id is required");
         if (contract.getContractPremiseReturnDate() == null
-                || !contract.getContractPremiseReturnDate().isAfter(LocalDateTime.now())) {
+                || !contract.getContractPremiseReturnDate().isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Premise return date must be in the future");
         }
-        if (premiseIds != null && (premiseIds.isEmpty()
-                || premiseIds.stream().anyMatch(id -> id == null || new UUID(0, 0).equals(id)))) {
+        if (premiseIds == null || premiseIds.isEmpty()
+                || premiseIds.stream().anyMatch(id -> id == null || new UUID(0, 0).equals(id))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "At least one valid premise id is required");
         }
         List<RegulationModel> selected = findRegulations(regulationIds, true);
         ContractModel saved = contracts.save(contract);
         saved.setContractRegulations(selected);
         saved = contracts.save(saved);
-        if (premiseIds != null) {
-            BigDecimal rentalPrice = premiseSynchronizer.assignPremises(saved.getContractId(), premiseIds);
-            saved.setContractRentalPrice(rentalPrice == null ? BigDecimal.ZERO : rentalPrice);
-            saved = contracts.save(saved);
-        }
+        BigDecimal rentalPrice = premiseSynchronizer.assignPremises(saved.getContractId(), premiseIds);
+        saved.setContractRentalPrice(rentalPrice == null ? BigDecimal.ZERO : rentalPrice);
+        saved = contracts.save(saved);
         return saved;
     }
 
@@ -115,15 +114,10 @@ public class ContractManagementService implements ContractManagementUseCase {
             LocalDateTime premiseReturnDate, EContractStatus requestedStatus,
             LocalDateTime terminationDate, List<UUID> regulationIds) {
         requireNonEmptyId(accountId, "Account id is required");
-        if (premiseReturnDate == null || !premiseReturnDate.isAfter(LocalDateTime.now())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Premise return date must be in the future");
-        }
         ContractModel contract = getContractOrThrow(id);
         EContractStatus targetStatus = requestedStatus == null ? contract.getContractStatus() : requestedStatus;
-        if (contract.getContractTerminationDate() != null
-                || !isAllowedTransition(contract.getContractStatus(), targetStatus)) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Contract status transition is not allowed");
-        }
+        validateContractUpdate(contract, accountId, deposit, rentalPrice, premiseReturnDate,
+                targetStatus, terminationDate, regulationIds);
         contract.update(accountId, deposit, rentalPrice, premiseReturnDate, targetStatus, terminationDate);
         if (regulationIds != null) {
             contract.setContractRegulations(findRegulations(regulationIds, false));
@@ -509,13 +503,88 @@ public class ContractManagementService implements ContractManagementUseCase {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Contract not found"));
     }
 
-    private boolean isAllowedTransition(EContractStatus current, EContractStatus next) {
-        return switch (current) {
-            case SIGNED -> next == EContractStatus.SIGNED;
+    private void validateContractUpdate(
+            ContractModel current,
+            UUID requestedAccountId,
+            BigDecimal requestedDeposit,
+            BigDecimal requestedRentalPrice,
+            LocalDateTime requestedReturnDate,
+            EContractStatus requestedStatus,
+            LocalDateTime requestedTerminationDate,
+            List<UUID> requestedRegulationIds) {
+        if (!current.getContractAccountId().equals(requestedAccountId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Contract account id cannot be changed");
+        }
+        if (requestedDeposit == null || requestedDeposit.signum() <= 0
+                || requestedRentalPrice == null || requestedRentalPrice.signum() <= 0) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Contract deposit and rental price must be greater than zero");
+        }
+        if (current.getContractTerminationDate() != null
+                || current.getContractStatus() == EContractStatus.CANCELED
+                || current.getContractStatus() == EContractStatus.EXPIRED
+                || current.getContractStatus() == EContractStatus.TERMINATED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Ended contracts cannot be modified");
+        }
+
+        boolean endedStatus = requestedStatus == EContractStatus.CANCELED
+                || requestedStatus == EContractStatus.EXPIRED
+                || requestedStatus == EContractStatus.TERMINATED;
+        if (endedStatus) {
+            if (requestedDeposit.compareTo(current.getContractDeposit()) != 0
+                    || requestedRentalPrice.compareTo(current.getContractRentalPrice()) != 0
+                    || !current.getContractPremiseReturnDate().equals(requestedReturnDate)) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST, "Contract details cannot change when setting an ended status");
+            }
+            if (requestedRegulationIds != null) {
+                Set<UUID> currentRegulationIds = current.getContractRegulations().stream()
+                        .map(RegulationModel::getRegulationId)
+                        .collect(java.util.stream.Collectors.toSet());
+                if (!currentRegulationIds.equals(new HashSet<>(requestedRegulationIds))) {
+                    throw new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST, "Contract regulations cannot change when setting an ended status");
+                }
+            }
+        } else if (requestedReturnDate == null
+                || !requestedReturnDate.isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Premise return date must be in the future");
+        }
+
+        if (!isAllowedTransition(current, requestedStatus)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Contract cannot transition from '" + current.getContractStatus()
+                            + "' to '" + requestedStatus + "'");
+        }
+
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        if (requestedStatus == EContractStatus.TERMINATED
+                && (requestedTerminationDate == null
+                || requestedTerminationDate.isAfter(LocalDateTime.now(ZoneOffset.UTC)))) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "A termination date at or before the current time is required");
+        }
+        if (requestedStatus == EContractStatus.EXPIRED
+                && !today.isAfter(current.getContractPremiseReturnDate().toLocalDate())) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "A contract can only expire after its confirmed premise return date");
+        }
+    }
+
+    private boolean isAllowedTransition(ContractModel current, EContractStatus next) {
+        return switch (current.getContractStatus()) {
             case PENDING_APPROVAL -> next == EContractStatus.PENDING_APPROVAL
-                    || next == EContractStatus.PENDING_SIGNATURE || next == EContractStatus.CANCELED;
+                    || next == EContractStatus.PENDING_SIGNATURE
+                    || next == EContractStatus.CANCELED;
             case PENDING_SIGNATURE -> next == EContractStatus.PENDING_SIGNATURE
-                    || next == EContractStatus.SIGNED || next == EContractStatus.CANCELED;
+                    || next == EContractStatus.SIGNED
+                    || next == EContractStatus.CANCELED;
+            case SIGNED -> next == EContractStatus.SIGNED
+                    || next == EContractStatus.TERMINATED
+                    || next == EContractStatus.EXPIRED
+                    && !LocalDate.now(ZoneOffset.UTC).isBefore(
+                    current.getContractPremiseReturnDate().toLocalDate());
             case CANCELED, EXPIRED, TERMINATED -> false;
         };
     }

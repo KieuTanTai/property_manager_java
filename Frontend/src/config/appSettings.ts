@@ -3,6 +3,6 @@ export const APP_SETTINGS = {
     pagination: {
         defaultPageSize: 6,
         defaultPageLoaded: 5,
-        maxPageLoaded: 20
+        maxPageLoaded: 16
     },
 } as const

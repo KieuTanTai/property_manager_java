@@ -19,6 +19,15 @@ export type ContractViolationModel = {
     violationDate: string
     violationDueDate: string
     violationIsResolved: boolean
+    violationIsDeleted: boolean
+}
+
+export type InvoiceViolationModel = {
+    invoiceViolationId: string
+    invoiceId: string
+    violationId: string
+    amount: number
+    violation: ContractViolationModel | null
 }
 
 export type ContractModel = {
@@ -51,7 +60,7 @@ export type ReceiptModel = {
     receiptId: string
     receiptInvoiceId: string
     receiptCreatedByAccountId: string
-    receiptPaymentMethod: "vnpay" | "bank" | "cash"
+    receiptPaymentMethod: "VnPay" | "Bank" | "Cash"
     receiptAmount: number
     receiptPaymentDate: string
     receiptTransactionReference: string | null
@@ -68,10 +77,12 @@ export type MonthlyInvoiceModel = {
     invoicePaymentDate: string
     invoiceDueDate: string
     invoiceTotalAmount: number | null
+    invoiceViolationTotalAmount: number
     invoiceStatus: InvoiceStatus
     invoiceCreatedAt: string
     invoiceUpdatedAt: string
     invoiceDetails: InvoiceDetailModel[]
+    invoiceViolations: InvoiceViolationModel[]
     invoiceReceipt: ReceiptModel | null
 }
 
@@ -115,7 +126,7 @@ export type CreateContractRequest = {
     premiseIds: string[]
 }
 
-export type UpdateContractRequest = CreateContractRequest & {
+export type UpdateContractRequest = Omit<CreateContractRequest, "premiseIds"> & {
     status: ContractStatus
     terminationDate: string | null
 }

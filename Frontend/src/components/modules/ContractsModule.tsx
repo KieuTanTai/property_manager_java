@@ -10,24 +10,25 @@ import type {
     ContractModel,
     ContractsModuleProps,
     ContractStatus,
-    MonthlyInvoiceModel,
     RegulationModel
 } from "@/types/contracts.ts"
-import type {PremiseModel} from "@/components/premises/types"
+import type {PremiseModel} from "@/types/premise"
 import {recordStatuses, statuses} from "@/types/contracts.ts";
 import {
     BaseTable,
     ContractStatusBadge,
-    formatProfileFullName,
+    DateInput,
     FormField,
     inputCls,
+    MoneyInput,
     Modal,
     ModulePageHeader,
     ProcessingForm,
     selectCls
 } from "./shared"
-import {toDateInput} from "@/scripts/contracts.ts"
-import {fmt, isIntegerAmountInput} from "@/scripts/format.ts"
+import {formatProfileFullName} from "@/scripts/identity"
+import {allowedContractStatuses, canManuallyUpdateExpiredContract, toDateInput} from "@/scripts/contracts.ts"
+import {formatDate, formatDateTime, fmt} from "@/scripts/format.ts"
 import {APP_SETTINGS} from "@/config/appSettings.ts"
 
 const emptyForm: ContractForm = {
@@ -42,19 +43,7 @@ const emptyForm: ContractForm = {
 }
 const button = "rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:opacity-50"
 const editableContractStatuses: ContractStatus[] = ["PendingApproval", "PendingSignature", "Signed"]
-
-function allowedContractStatuses(current: ContractStatus): ContractStatus[] {
-    switch (current) {
-        case "PendingApproval":
-            return ["PendingApproval", "PendingSignature", "Canceled"]
-        case "PendingSignature":
-            return ["PendingSignature", "Signed", "Canceled"]
-        case "Signed":
-            return ["Signed"]
-        default:
-            return []
-    }
-}
+const canEditContract = (contract: ContractModel) => editableContractStatuses.includes(contract.contractStatus)
 
 export function ContractsModule({
                                     accountId,
@@ -68,7 +57,7 @@ export function ContractsModule({
     const [premises, setPremises] = useState<PremiseModel[]>([])
     const [contractPremises, setContractPremises] = useState<Array<Pick<PremiseModel, "premiseId" | "premiseName" | "premiseBasePrice" | "premiseArea" | "premiseFloor" | "premisePosition" | "premiseStatus">>>([])
     const [customerAccounts, setCustomerAccounts] = useState<AccountProfileOption[]>([])
-    const [invoiceModels, setInvoiceModels] = useState<MonthlyInvoiceModel[]>([])
+    const [contractPremiseCounts, setContractPremiseCounts] = useState<Record<string, number | null>>({})
     const [filter, setFilter] = useState<ContractStatus | "all">("all")
     const [selected, setSelected] = useState<ContractModel | null>(null)
     const [modal, setModal] = useState<"add" | "detail" | null>(null)
@@ -158,36 +147,18 @@ export function ContractsModule({
 
     useEffect(() => {
         let active = true
-        const loadPremiseNames = async () => {
+        void Promise.all(contracts.map(async (contract) => {
             try {
-                const [premiseItems, invoiceItems] = await Promise.all([
-                    premiseApi.getPremise(),
-                    (async () => {
-                        const items: MonthlyInvoiceModel[] = []
-                        let cursor: string | null = null
-                        do {
-                            const page = await contractApi.invoices(cursor)
-                            items.push(...page.items)
-                            cursor = page.isHasMore ? page.nextCursor : null
-                        } while (cursor)
-                        return items
-                    })(),
-                ])
-                if (active) {
-                    setPremises(premiseItems)
-                    setInvoiceModels(invoiceItems)
-                }
-            } catch (cause) {
-                if (active) {
-                    setError(cause instanceof Error ? cause.message : "Không tải được danh sách mặt bằng của hợp đồng.")
-                }
+                const items = await premiseApi.premisesByContract(contract.contractId)
+                return [contract.contractId, items.length] as const
+            } catch {
+                return [contract.contractId, null] as const
             }
-        }
-        void loadPremiseNames()
-        return () => {
-            active = false
-        }
-    }, [])
+        })).then((entries) => {
+            if (active) setContractPremiseCounts(Object.fromEntries(entries))
+        })
+        return () => { active = false }
+    }, [contracts])
 
     const visibleContracts = contracts
     const filtered = visibleContracts.filter((item) => filter === "all" || item.contractStatus === filter)
@@ -195,21 +166,15 @@ export function ContractsModule({
     const selectedAccountName = selectedAccount
         ? formatProfileFullName(selectedAccount.userProfile) || selectedAccount.accountEmail
         : ""
+    const selectedContractAccount = selected
+        ? customerAccounts.find((item) => item.accountId.toLowerCase() === selected.contractAccountId.toLowerCase())
+        : undefined
     const getTenantName = (contract: ContractModel) => {
         if (ownOnly && contract.contractAccountId.toLowerCase() === accountId?.toLowerCase()) return "Bạn"
         const account = customerAccounts.find((item) =>
             item.accountId.toLowerCase() === contract.contractAccountId.toLowerCase(),
         )
         return formatProfileFullName(account?.userProfile) || account?.accountEmail || "Không rõ khách thuê"
-    }
-    const getContractPremiseNames = (contractId: string) => {
-        const premiseIds = invoiceModels
-            .filter((invoice) => invoice.invoiceContractId === contractId)
-            .flatMap((invoice) => (invoice.invoiceDetails ?? []).map((detail) => detail.invoiceDetailPremiseId))
-        const names = premiseIds.map((premiseId) =>
-            premises.find((premise) => premise.premiseId === premiseId)?.premiseName ?? "Mặt bằng không còn hoạt động",
-        )
-        return [...new Set(names)].join(", ") || "—"
     }
     const activeRegulations = regulations.filter((item) => item.regulationIsActive)
     const allActiveRegulationsSelected = activeRegulations.length > 0 && activeRegulations.every((item) => form.regulationIds.includes(item.regulationId))
@@ -239,7 +204,7 @@ export function ContractsModule({
         setModal("detail")
     }
     const startEdit = () => {
-        if (!selected || !editableContractStatuses.includes(selected.contractStatus)) return
+        if (!selected || !canEditContract(selected)) return
         const customerAccount = customerAccounts.find((item) => item.accountId.toLowerCase() === selected.contractAccountId.toLowerCase())
         setCustomerIdentityInput(customerAccount?.userProfile?.userProfileId ?? "")
         setForm({
@@ -272,25 +237,58 @@ export function ContractsModule({
     }
     const save = async (event: SubmitEvent<HTMLFormElement>) => {
         event.preventDefault()
+        if (modal === "detail" && form.status === "Expired" && selected?.contractStatus === "Signed"
+            && !canManuallyUpdateExpiredContract(selected.contractPremiseReturnDate)) {
+            setError("Chỉ có thể chuyển hợp đồng sang Hết hạn khi đã đến ngày hoàn trả mặt bằng.")
+            return
+        }
+        if (modal === "detail" && form.status === "Terminated") {
+            if (!form.terminationDate) {
+                setError("Vui lòng nhập ngày chấm dứt hợp đồng.")
+                return
+            }
+            const terminationDate = new Date(`${form.terminationDate}T00:00:00`)
+            if (terminationDate.getTime() > Date.now()) {
+                setError("Ngày chấm dứt không được sau thời điểm hiện tại.")
+                return
+            }
+        }
         setSaving(true);
         setError(null);
         setNotice(null)
         try {
             const base = {
-                accountId: form.accountId.trim(),
                 deposit: Number(form.deposit),
                 rentalPrice: Number(form.rentalPrice),
-                premiseReturnDate: `${form.premiseReturnDate}T00:00:00`,
-                regulationIds: form.regulationIds,
-                premiseIds: modal === "add" ? form.premiseIds : []
+                premiseReturnDate: new Date(`${form.premiseReturnDate}T00:00:00`).toISOString(),
+                regulationIds: form.regulationIds
             }
+            const isTerminalStatus = form.status === "Canceled" || form.status === "Expired" || form.status === "Terminated"
             const saved = modal === "add"
-                ? await contractApi.createContract(base)
-                : selected ? await contractApi.updateContract(selected.contractId, {
+                ? await contractApi.createContract({
                     ...base,
-                    status: form.status,
-                    terminationDate: form.terminationDate ? `${form.terminationDate}T00:00:00` : null,
-                }) : null
+                    accountId: form.accountId.trim(),
+                    premiseIds: form.premiseIds,
+                })
+                : selected ? await contractApi.updateContract(selected.contractId, isTerminalStatus
+                    ? {
+                        ...base,
+                        accountId: selected.contractAccountId,
+                        deposit: selected.contractDeposit,
+                        rentalPrice: selected.contractRentalPrice,
+                        premiseReturnDate: selected.contractPremiseReturnDate,
+                        regulationIds: selected.contractRegulations.map((regulation) => regulation.regulationId),
+                        status: form.status,
+                        terminationDate: form.status === "Terminated" && form.terminationDate
+                            ? new Date(`${form.terminationDate}T00:00:00`).toISOString()
+                            : null,
+                    }
+                    : {
+                        ...base,
+                        accountId: selected.contractAccountId,
+                        status: form.status,
+                        terminationDate: form.terminationDate ? new Date(`${form.terminationDate}T00:00:00`).toISOString() : null,
+                    }) : null
             if (!saved) return
             setContracts((current) => modal === "add" ? [saved, ...current] : current.map((item) => item.contractId === saved.contractId ? saved : item))
             setNotice(modal === "add" ? "Đã tạo hợp đồng." : "Đã cập nhật hợp đồng.")
@@ -304,7 +302,10 @@ export function ContractsModule({
         }
     }
 
-    const valid = form.accountId.trim().length > 0 && Number(form.deposit) > 0 && Number(form.rentalPrice) > 0 && Boolean(form.premiseReturnDate) && (modal !== "add" || form.premiseIds.length > 0)
+    const isTerminalStatus = form.status === "Canceled" || form.status === "Expired" || form.status === "Terminated"
+    const canMarkExpired = form.status !== "Expired" || selected?.contractStatus !== "Signed"
+        || Boolean(selected && canManuallyUpdateExpiredContract(selected.contractPremiseReturnDate))
+    const valid = (isTerminalStatus || (form.accountId.trim().length > 0 && Number(form.deposit) > 0 && Number(form.rentalPrice) > 0 && Boolean(form.premiseReturnDate))) && (modal !== "add" || form.premiseIds.length > 0) && (modal !== "detail" || canMarkExpired && (form.status !== "Terminated" || Boolean(form.terminationDate && new Date(`${form.terminationDate}T00:00:00`).getTime() <= Date.now())))
     const renderForm = (edit: boolean) => <div
         className={!edit ? "grid gap-5 md:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]" : ""}>
         {!edit && <aside className="rounded-xl border border-slate-200 bg-slate-50 p-4">
@@ -323,7 +324,7 @@ export function ContractsModule({
                     className="text-slate-800">{selectedAccount.userProfile?.userProfilePhoneNumber || "Chưa cập nhật"}</p>
                 </div>
                 <div><p className="text-xs text-slate-500">Ngày sinh</p><p
-                    className="text-slate-800">{selectedAccount.userProfile?.userProfileDateOfBirth ? new Date(selectedAccount.userProfile.userProfileDateOfBirth).toLocaleDateString("vi-VN") : "Chưa cập nhật"}</p>
+                    className="text-slate-800">{selectedAccount.userProfile?.userProfileDateOfBirth ? formatDate(selectedAccount.userProfile.userProfileDateOfBirth) : "Chưa cập nhật"}</p>
                 </div>
                 <div><p className="text-xs text-slate-500">Giới tính</p><p
                     className="text-slate-800">{selectedAccount.userProfile?.userProfileGender || "Chưa cập nhật"}</p>
@@ -336,7 +337,7 @@ export function ContractsModule({
         <div>
             <div className="grid gap-x-4 sm:grid-cols-2">
                 <FormField label={edit ? "Account ID" : "Số CCCD khách hàng"}>{edit ?
-                    <input className={inputCls} required value={form.accountId}
+                    <input className={inputCls} required disabled={edit} value={form.accountId}
                            onChange={(event) => setForm({...form, accountId: event.target.value})}
                            placeholder="GUID tài khoản"/> : <>
                         <div className="relative">
@@ -352,13 +353,14 @@ export function ContractsModule({
                                         updateDebouncedCustomerIdentityInput(value)
                                         setCustomerPickerOpen(true)
                                     }}
-                                    placeholder="Nhập CCCD hoặc bấm ▾ để chọn" autoComplete="off"
+                                    placeholder="Nhập CCCD hoặc mở danh sách để chọn" autoComplete="off"
                                     aria-expanded={customerPickerOpen}
                                     aria-controls="contract-customer-options" aria-autocomplete="list"/>
                                 <button type="button"
                                         className="border-l border-slate-200 px-3 text-slate-500 hover:bg-slate-50"
                                         aria-label="Mở danh sách khách hàng" aria-expanded={customerPickerOpen}
-                                        onClick={() => setCustomerPickerOpen((open) => !open)}>▾
+                                        onClick={() => setCustomerPickerOpen((open) => !open)}>
+                                    <span className="material-symbols-outlined" aria-hidden="true">keyboard_arrow_down</span>
                                 </button>
                             </div>
                             {customerPickerOpen && <div id="contract-customer-options" role="listbox"
@@ -397,49 +399,39 @@ export function ContractsModule({
                         {!premises.some((premise) => premise.premiseStatus.toLowerCase() === "available") && <p className="p-2 text-sm text-slate-500">Không còn mặt bằng trống.</p>}
                     </div>
                 </FormField>}
-                <FormField label="Ngày hoàn trả mặt bằng"><input className={inputCls} required type="date"
-                                                                 value={form.premiseReturnDate}
-                                                                 onChange={(event) => setForm({
-                                                                     ...form,
-                                                                     premiseReturnDate: event.target.value
-                                                                 })}/></FormField>
-                <FormField label="Tiền đặt cọc (VND)"><input className={inputCls} required type="number" min="1"
-                                                             step="1"
-                                                             value={form.deposit} onChange={(event) => {
-                    if (!isIntegerAmountInput(event.target.value)) return
-                    setForm({
-                        ...form,
-                        deposit: event.target.value
-                    })
-                }}/></FormField>
-                <FormField label="Giá thuê tổng (VND/tháng)"><input className={inputCls} required type="number" min="1" step="1" readOnly={!edit}
-                                                         value={form.rentalPrice} onChange={(event) => {
-                    if (!isIntegerAmountInput(event.target.value)) return
-                    setForm({
-                        ...form,
-                        rentalPrice: event.target.value
-                    })
-                }}/></FormField>
+                <FormField label="Ngày hoàn trả mặt bằng"><DateInput className={inputCls} required
+                                                                       value={form.premiseReturnDate}
+                                                                       disabled={edit && isTerminalStatus}
+                                                                       onChange={(value) => setForm({
+                                                                           ...form,
+                                                                           premiseReturnDate: value
+                                                                       })}/></FormField>
+                <FormField label="Tiền đặt cọc (VND)"><MoneyInput className={inputCls} required min="1"
+                                                             disabled={edit && isTerminalStatus}
+                                                             value={form.deposit} onValueChange={(deposit) => setForm({...form, deposit})}/></FormField>
+                <FormField label="Giá thuê tổng (VND/tháng)"><MoneyInput className={inputCls} required min="1" disabled={!edit || isTerminalStatus} readOnly={!edit || isTerminalStatus}
+                                                         value={form.rentalPrice} onValueChange={(rentalPrice) => setForm({...form, rentalPrice})}/></FormField>
             </div>
             {edit &&
                 <div className="grid gap-x-4 sm:grid-cols-2"><FormField label="Trạng thái"><select className={selectCls}
                                                                                                    value={form.status}
-                                                                                                   disabled={selected?.contractStatus === "Signed"}
                                                                                                    onChange={(event) => setForm({
                                                                                                        ...form,
                                                                                                        status: event.target.value as ContractStatus
                                                                                                    })}>{allowedContractStatuses(selected?.contractStatus ?? form.status).map((status) =>
                     <option key={status}
-                            value={status}>{recordStatuses[status]}</option>)}</select></FormField><FormField
-                    label="Ngày chấm dứt"><input className={inputCls} type="date" value={form.terminationDate}
-                                                 onChange={(event) => setForm({
-                                                     ...form,
-                                                     terminationDate: event.target.value
-                                                 })}/></FormField></div>}
+                            value={status}>{recordStatuses[status]}</option>)}</select>{form.status === "Expired" && !canMarkExpired && <p className="mt-1 text-xs text-red-600">Chỉ có thể chuyển sang Hết hạn từ ngày hoàn trả mặt bằng đã xác nhận.</p>}</FormField><FormField
+                    label="Ngày chấm dứt"><DateInput className={inputCls} required={form.status === "Terminated"} disabled={(isTerminalStatus && form.status !== "Terminated") || form.status === "PendingSignature" || form.status === "Signed"} value={form.terminationDate}
+                                                       onChange={(value) => setForm({
+                                                           ...form,
+                                                           terminationDate: value
+                                                       })}/>{form.status === "Terminated" && !form.terminationDate && <p className="mt-1 text-xs text-red-600">Cần nhập ngày chấm dứt hợp đồng.</p>}{form.status === "Terminated" && form.terminationDate && new Date(`${form.terminationDate}T00:00:00`).getTime() > Date.now() && <p className="mt-1 text-xs text-red-600">Ngày chấm dứt không được sau thời điểm hiện tại.</p>}</FormField></div>}
             <FormField label="Quy định hợp đồng">
+                {edit && isTerminalStatus &&
+                    <p className="mb-2 text-xs text-slate-500">Hợp đồng đã kết thúc; chỉ có thể cập nhật trạng thái và ngày chấm dứt khi áp dụng.</p>}
                 <div className="mb-2 flex justify-end">
                     <button type="button" className="text-xs font-medium text-blue-700 hover:text-blue-800"
-                            disabled={activeRegulations.length === 0}
+                            disabled={activeRegulations.length === 0 || (edit && isTerminalStatus)}
                             onClick={() => setForm((current) => ({
                                 ...current,
                                 regulationIds: allActiveRegulationsSelected ? [] : activeRegulations.map((item) => item.regulationId),
@@ -448,11 +440,12 @@ export function ContractsModule({
                     </button>
                 </div>
                 <div
-                    className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2">{activeRegulations.map((item) =>
+                    className={`max-h-48 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2 ${edit && isTerminalStatus ? "opacity-70" : ""}`}>{activeRegulations.map((item) =>
                     <label key={item.regulationId}
                            className="flex cursor-pointer items-start gap-2 rounded-md p-2 hover:bg-slate-50">
                         <input
                             type="checkbox" className="mt-1 accent-blue-600"
+                            disabled={edit && isTerminalStatus}
                             checked={form.regulationIds.includes(item.regulationId)}
                             onChange={() => toggleRegulation(item.regulationId)}/><span><span
                         className="block text-sm text-slate-800">{item.regulationName}</span><span
@@ -504,9 +497,9 @@ export function ContractsModule({
                 },
                 {
                     key: "premises",
-                    header: "Mặt bằng",
+                    header: "Số mặt bằng",
                     cellClassName: "max-w-56 truncate px-4 py-3 text-xs text-slate-700",
-                    render: (item) => getContractPremiseNames(item.contractId)
+                    render: (item) => contractPremiseCounts[item.contractId] === undefined ? "Đang tải…" : contractPremiseCounts[item.contractId] === null ? "—" : `${contractPremiseCounts[item.contractId]} mặt bằng`
                 },
                 {
                     key: "deposit",
@@ -532,7 +525,7 @@ export function ContractsModule({
                 {
                     key: "returnDate",
                     header: "Ngày hoàn trả",
-                    render: (item) => new Date(item.contractPremiseReturnDate).toLocaleDateString("vi-VN")
+                    render: (item) => formatDate(item.contractPremiseReturnDate)
                 },
                 {
                     key: "status",
@@ -542,7 +535,7 @@ export function ContractsModule({
             ]}
         />
         {modal === "add" && <Modal title="Tạo hợp đồng mới" onClose={() => setModal(null)} wide>
-            <ProcessingForm processing={saving} onSubmit={save}>{renderForm(false)}
+            <ProcessingForm processing={saving} onSubmit={save}>{error && <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}{renderForm(false)}
                 <div className="flex justify-end gap-2">
                     <button type="button" className={`${button} border border-slate-200`}
                             onClick={() => setModal(null)}>Hủy
@@ -555,6 +548,7 @@ export function ContractsModule({
         {modal === "detail" && selected &&
             <Modal title={editing ? "Chỉnh sửa hợp đồng" : "Chi tiết hợp đồng"} onClose={() => setModal(null)}
                    wide>{editing ? <ProcessingForm processing={saving} onSubmit={save}>{renderForm(true)}
+                {error && <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
                 <div className="flex justify-end gap-2">
                     <button type="button" className={`${button} border border-slate-200`}
                             onClick={() => setEditing(false)}>Hủy
@@ -568,22 +562,24 @@ export function ContractsModule({
                         className="break-all font-mono text-sm">{selected.contractId}</p></div>
                     <ContractStatusBadge status={selected.contractStatus}/></div>
                 <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Account ID</p><p
-                        className="mt-1 break-all font-mono text-xs">{selected.contractAccountId}</p></div>
+                    <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Khách thuê</p><p
+                        className="mt-1 text-sm font-medium">{formatProfileFullName(selectedContractAccount?.userProfile) || selectedContractAccount?.accountEmail || "Không rõ khách thuê"}</p></div>
+                    <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">ID hồ sơ</p><p
+                        className="mt-1 break-all font-mono text-xs">{selectedContractAccount?.userProfile?.userProfileId || "Chưa có hồ sơ"}</p></div>
                     <div className="grid grid-cols-2 divide-x divide-slate-200 rounded-lg bg-slate-50 p-3"><div className="pr-3"><p className="text-xs text-slate-500">Tiền đặt cọc</p><p className="mt-1 text-sm font-semibold">{Number(selected.contractDeposit).toLocaleString("vi-VN")} ₫</p></div><div className="pl-3"><p className="text-xs text-slate-500">Giá thuê hợp đồng / tháng</p><p className="mt-1 text-sm font-semibold">{Number(selected.contractRentalPrice).toLocaleString("vi-VN")} ₫</p></div></div>
                     <div className="grid grid-cols-2 divide-x divide-slate-200 rounded-lg bg-slate-50 p-3">
                         <div className="pr-3"><p className="text-xs text-slate-500">Ngày hoàn trả</p>
-                            <p className="mt-1 text-sm">{new Date(selected.contractPremiseReturnDate).toLocaleDateString("vi-VN")}</p>
+                            <p className="mt-1 text-sm">{formatDate(selected.contractPremiseReturnDate)}</p>
                         </div>
                         <div className="pl-3"><p className="text-xs text-slate-500">Ngày chấm dứt</p>
-                            <p className="mt-1 text-sm">{selected.contractTerminationDate ? new Date(selected.contractTerminationDate).toLocaleDateString("vi-VN") : ""}</p>
+                            <p className="mt-1 text-sm">{selected.contractTerminationDate ? formatDate(selected.contractTerminationDate) : "—"}</p>
                         </div>
                     </div>
                     <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Ngày tạo</p><p
-                        className="mt-1 text-sm">{new Date(selected.contractCreatedAt).toLocaleString("vi-VN")}</p>
+                        className="mt-1 text-sm">{formatDateTime(selected.contractCreatedAt)}</p>
                     </div>
                     <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Ngày cập nhật</p>
-                        <p className="mt-1 text-sm">{new Date(selected.contractUpdatedAt).toLocaleString("vi-VN")}</p>
+                        <p className="mt-1 text-sm">{formatDateTime(selected.contractUpdatedAt)}</p>
                     </div>
                 </div>
                 <section className="mt-5 rounded-xl border border-slate-200 p-4"><h3 className="mb-2 text-sm font-semibold">Mặt bằng trong hợp đồng</h3>
@@ -609,7 +605,7 @@ export function ContractsModule({
                                 <p className={`font-medium ${item.violationIsResolved ? "text-emerald-800" : "text-red-800"}`}>{item.violationContent}</p>
                                 <div
                                     className={`mt-1 flex flex-wrap justify-between gap-2 text-xs ${item.violationIsResolved ? "text-emerald-700" : "text-red-700"}`}>
-                                    <span>{new Date(item.violationDate).toLocaleDateString("vi-VN")} · Phạt {fmt(item.violationPenaltyAmount ?? 0)}</span><span>{item.violationIsResolved ? "Đã xử lý" : "Chưa xử lý"}</span>
+                                    <span>{formatDate(item.violationDate)} · Phạt {fmt(item.violationPenaltyAmount ?? 0)}</span><span>{item.violationIsResolved ? "Đã xử lý" : "Chưa xử lý"}</span>
                                 </div>
                             </li>)}{selected.contractViolations.length === 0 &&
                             <li className="text-xs text-slate-400">Chưa có vi phạm.</li>}</ul>
@@ -617,7 +613,7 @@ export function ContractsModule({
                 </div>
                 <div className="mt-5 flex justify-end gap-2">
                     <button className={`${button} border border-slate-200`} onClick={() => setModal(null)}>Đóng</button>
-                    {canUpdate && editableContractStatuses.includes(selected.contractStatus) &&
+                    {canUpdate && canEditContract(selected) &&
                         <button className={`${button} bg-blue-600 text-white`} onClick={startEdit}>Chỉnh sửa</button>}
                 </div>
             </div>}</Modal>}

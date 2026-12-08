@@ -11,4 +11,12 @@ class ModuleProxyServiceTest {
         assertTrue(ModuleProxyService.isPublic("POST", "/api/account/login/google"));
         assertFalse(ModuleProxyService.isPublic("PUT", "/api/account/password/change"));
     }
+
+    @Test
+    void paymentCallbacksArePublicButPaymentCreationRequiresAuthentication() {
+        assertTrue(ModuleProxyService.isPublic("GET", "/api/payment/ipn"));
+        assertTrue(ModuleProxyService.isPublic("GET", "/api/payment/return"));
+        assertTrue(ModuleProxyService.isPublic("GET", "/api/invoice/payment-result"));
+        assertFalse(ModuleProxyService.isPublic("POST", "/api/payment/create-url"));
+    }
 }

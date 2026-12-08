@@ -1,64 +1,23 @@
 import {
     type BusinessTypeModel,
-    type EPremiseStatus,
     type LocationModel,
     type PremiseMediaModel,
     type PremiseModel,
+    type PremiseDetailsModel,
     type ProductResponse,
-} from "@/components/premises/types"
+    type PremiseRequest,
+    type ProductRequest,
+    type BusinessTypeRequest,
+    type PremiseBusinessTypeResponse,
+    type PublicPremise,
+    type PremiseSummaryModel,
+    type ContractPremiseOption,
+} from "@/types/premise"
 import {compressImageToDataUrl} from "@/utils/compressImage"
 import {createApiHeaders} from "@/api/authHeaders"
 import {apiErrorMessage, networkErrorMessage} from "@/api/apiError"
 
 const apiBase = (import.meta.env.VITE_IDENTITY_API_BASE_URL || "/api").replace(/\/$/, "")
-
-export type PremiseRequest = {
-    premiseName: string
-    premiseBasePrice: number
-    premiseLocationId: string
-    premiseStatus: EPremiseStatus
-    premisePosition: number
-    premiseFloor: number
-    premiseArea: string
-    premiseDescription: string | null
-}
-
-export type ProductRequest = {
-    productName: string
-    productDescription: string | null
-}
-
-export type BusinessTypeRequest = {
-    businessTypeName: string
-    businessTypeDescription: string | null
-    businessTypeIsActive: boolean
-}
-
-export type PremiseBusinessTypeResponse = {
-    businessTypeId: string
-    name: string
-    description: string | null
-    isActive: boolean
-}
-
-export type PublicPremise = {
-    id: string
-    name: string
-    floor: number
-    position: number
-    area: string
-    status: "available" | "reserved" | "pending" | "rented" | "maintenance" | "deleted"
-    locationId: string
-    location: string
-    description: string
-    media: { id: number; url: string }[]
-    openingHours?: string
-    floorArea?: string
-    leasableArea?: string
-    storeCount?: string
-    parkingCapacity?: string
-    basePrice: number
-}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let response: Response
@@ -86,17 +45,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const premiseApi = {
     async getPublicPremises(signal?: AbortSignal): Promise<PublicPremise[]> {
         const [premises, locations] = await Promise.all([
-            request<Array<{
-                premiseId: string
-                premiseName: string
-                premiseBasePrice: number
-                premiseLocationId: string
-                premiseStatus: EPremiseStatus
-                premisePosition: number
-                premiseFloor: number
-                premiseArea: string
-                premiseDescription: string | null
-            }>>("/Premise", {signal}),
+            request<PremiseSummaryModel[]>("/Premise", {signal}),
             request<LocationModel[]>("/Location", {signal}),
         ])
         const locationById = new Map(locations.map((location) => [location.locationId, location.locationAddress]))
@@ -127,7 +76,10 @@ export const premiseApi = {
         }))
     },
     premisesByContract(contractId: string, signal?: AbortSignal) {
-        return request<Array<Pick<PremiseModel, "premiseId" | "premiseName" | "premiseBasePrice" | "premiseStatus" | "premiseArea" | "premiseFloor" | "premisePosition">>>(`/Premise/by-contract/${encodeURIComponent(contractId)}`, {signal})
+        return request<ContractPremiseOption[]>(`/Premise/by-contract/${encodeURIComponent(contractId)}`, {signal})
+    },
+    getDetailsById(premiseId: string, signal?: AbortSignal) {
+        return request<PremiseDetailsModel>(`/Premise/${encodeURIComponent(premiseId)}/details`, {signal})
     },
     getPremise(signal?: AbortSignal) {
         return request<PremiseModel[]>("/Premise", {signal})
@@ -199,6 +151,18 @@ export const premiseApi = {
     getBusinessTypesByPremise(premiseId: string) {
         return request<PremiseBusinessTypeResponse[]>(
             `/Premise/${encodeURIComponent(premiseId)}/business-types`,
+        )
+    },
+    addBusinessTypeToPremise(premiseId: string, businessTypeId: string) {
+        return request<void>(`/Premise/${encodeURIComponent(premiseId)}/business-types`, {
+            method: "POST",
+            body: JSON.stringify({businessTypeId}),
+        })
+    },
+    removeBusinessTypeFromPremise(premiseId: string, businessTypeId: string) {
+        return request<void>(
+            `/Premise/${encodeURIComponent(premiseId)}/business-types/${encodeURIComponent(businessTypeId)}`,
+            {method: "DELETE"},
         )
     },
     createPremise(body: PremiseRequest) {

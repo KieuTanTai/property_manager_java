@@ -1,0 +1,62 @@
+package com.example.contract.application;
+
+import com.example.contract.model.EInvoiceStatus;
+import com.example.contract.model.MonthlyInvoiceModel;
+import com.example.contract.model.ReceiptModel;
+import com.example.contract.repository.InvoiceRepository;
+import com.example.contract.repository.ReceiptRepository;
+import com.example.shared.enums.EReceiptPaymentMethod;
+import com.example.shared.persistence.record.payment.RecordOnlinePaymentReceipt;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+@Service
+public class OnlinePaymentSettlementService {
+    private final InvoiceRepository invoices;
+    private final ReceiptRepository receipts;
+
+    public OnlinePaymentSettlementService(InvoiceRepository invoices, ReceiptRepository receipts) {
+        this.invoices = invoices;
+        this.receipts = receipts;
+    }
+
+    @Transactional
+    public boolean settle(RecordOnlinePaymentReceipt payment) {
+        MonthlyInvoiceModel invoice = invoices.findByIdForUpdate(payment.invoiceId())
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Payment references an unknown invoice."));
+        if (receipts.findByReceiptInvoiceId(invoice.getInvoiceId()).isPresent()) return true;
+        if (invoice.getInvoiceStatus() == EInvoiceStatus.PAID) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Invoice is paid but has no receipt.");
+        }
+        if (invoice.getInvoiceTotalAmount() == null
+                || invoice.getInvoiceTotalAmount().compareTo(payment.amount()) != 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Payment amount does not match invoice amount.");
+        }
+
+        OffsetDateTime paymentDate = payment.paymentDate().withOffsetSameInstant(ZoneOffset.UTC);
+        invoice.update(
+                invoice.getInvoiceContractId(),
+                paymentDate.toLocalDateTime(),
+                invoice.getInvoiceDueDate(),
+                invoice.getInvoiceTotalAmount(),
+                EInvoiceStatus.PAID);
+        ReceiptModel receipt = new ReceiptModel(
+                payment.invoiceId(),
+                payment.accountId(),
+                EReceiptPaymentMethod.VN_PAY,
+                payment.amount(),
+                paymentDate.toLocalDateTime(),
+                payment.transactionReference(),
+                payment.gatewayTransactionNumber(),
+                payment.transactionInfo(),
+                payment.bankName());
+        invoices.save(invoice);
+        receipts.save(receipt);
+        return true;
+    }
+}

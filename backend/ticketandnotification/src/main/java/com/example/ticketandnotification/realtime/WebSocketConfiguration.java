@@ -8,9 +8,9 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 @Configuration
 @EnableWebSocket
 public class WebSocketConfiguration implements WebSocketConfigurer {
-    private final SignalRJsonWebSocketHandler handler;
-    private final SignalRHandshakeInterceptor interceptor;
-    public WebSocketConfiguration(SignalRJsonWebSocketHandler handler, SignalRHandshakeInterceptor interceptor) {
+    private final NotificationWebSocketHandler handler;
+    private final NotificationWebSocketHandshakeInterceptor interceptor;
+    public WebSocketConfiguration(NotificationWebSocketHandler handler, NotificationWebSocketHandshakeInterceptor interceptor) {
         this.handler = handler;
         this.interceptor = interceptor;
     }

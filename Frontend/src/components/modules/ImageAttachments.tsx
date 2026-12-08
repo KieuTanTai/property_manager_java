@@ -1,9 +1,10 @@
 import {useEffect, useState} from "react"
+import type {FullscreenImageProps, ImageAttachmentsProps, PreviewImageProps} from "@/types/componentProps"
 
 const defaultMaxImageCount = 5
 const maxImageSize = 10 * 1024 * 1024
 
-function PreviewImage({file, onClick}: { file: File; onClick: () => void }) {
+function PreviewImage({file, onClick}: PreviewImageProps) {
     const [url, setUrl] = useState("")
 
     useEffect(() => {
@@ -20,7 +21,7 @@ function PreviewImage({file, onClick}: { file: File; onClick: () => void }) {
     </button>
 }
 
-function FullscreenImage({file}: { file: File }) {
+function FullscreenImage({file}: FullscreenImageProps) {
     const [url, setUrl] = useState("")
     useEffect(() => {
         const objectUrl = URL.createObjectURL(file)
@@ -35,11 +36,7 @@ export function ImageAttachments({
                                      files,
                                      onChange,
                                      maxCount = defaultMaxImageCount,
-                                 }: {
-    files: File[]
-    onChange: (files: File[]) => void
-    maxCount?: number
-}) {
+                                 }: ImageAttachmentsProps) {
     const [activeIndex, setActiveIndex] = useState<number | null>(null)
     const [error, setError] = useState<string | null>(null)
 
@@ -90,7 +87,7 @@ export function ImageAttachments({
                     onChange(files.filter((_, fileIndex) => fileIndex !== index));
                     setActiveIndex(null)
                 }}
-                        className="absolute -right-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-sm text-white">×
+                        className="absolute -right-1 -top-1 grid h-6 w-6 place-items-center rounded-full bg-slate-900 text-white"><span className="material-symbols-outlined text-base" aria-hidden="true">close</span>
                 </button>
             </div>)}
         </div>}

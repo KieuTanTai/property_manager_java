@@ -3,12 +3,16 @@ import {
     FormField,
     inputCls,
     Modal,
+    MoneyInput,
     ModulePageHeader,
     PremiseStatusBadge,
     premiseStatusSurface,
     selectCls
 } from "./shared"
 import type {BusinessType, Location, WhitelistProduct} from "@/types/modules.ts"
+import {contractApi} from "@/api/contracts"
+import {loadCursorPages} from "@/utils/pagination"
+import type {ContractModel} from "@/types/contracts"
 import type {
     BusinessTypeModel,
     LocationModel,
@@ -19,7 +23,7 @@ import type {
     PremiseStatus,
     PremisesSubTab,
     ProductResponse,
-} from "../premises/types"
+} from "@/types/premise"
 
 import {
     formatDateTime,
@@ -34,8 +38,12 @@ import {PremisesSubTabs} from "../premises/PremisesSubTabs"
 import {PremisesTab} from "../premises/PremisesTab"
 import {ProductsTab} from "../premises/ProductsTab"
 import {ImageAttachments} from "./ImageAttachments"
-import {type BusinessTypeRequest, premiseApi, type PremiseRequest, type ProductRequest,} from "@/api/premise"
-import {hasPermission, PERMISSIONS} from "@/utils/authorization"
+import {premiseApi} from "@/api/premise"
+import type {BusinessTypeRequest, PremiseRequest, ProductRequest} from "@/types/premise"
+import type {PremiseBusinessTypeProductGroup} from "@/types/premise"
+import type {PremisesModuleProps} from "@/types/componentProps"
+import {hasPermission, hasRole, PERMISSIONS} from "@/utils/authorization"
+import {PremiseLocationMap} from "../public/PremiseLocationMap"
 
 function toPremiseStatus(status: string): PremiseStatus {
     switch (status.toLowerCase()) {
@@ -184,20 +192,29 @@ function toPremiseRequest(form: {
 export function PremisesModule({
                                    roleCodes = [],
                                    permissionCodes = [],
-                               }: {
-    roleCodes?: string[]
-    permissionCodes?: string[]
-}) {
+                                   accountId = "",
+                               }: PremisesModuleProps) {
     const can = (permission: string) => hasPermission(permissionCodes, permission, roleCodes)
+    const isCustomer = hasRole(roleCodes, "CUSTOMER")
+    const canManageBusinessCatalog = hasRole(roleCodes, "MANAGER", "ADMIN")
+    const hasExplicitPermission = (permission: string) =>
+        permissionCodes.some((code) => code.toUpperCase() === permission.toUpperCase())
+    const hasWhitelistPermissions = permissionCodes.some((code) =>
+        [PERMISSIONS.premiseWhitelistCreate, PERMISSIONS.premiseWhitelistRevoke]
+            .some((permission) => code.toUpperCase() === permission.toUpperCase()))
     const canCreatePremise = can(PERMISSIONS.premiseCreate)
     const canUpdatePremise = can(PERMISSIONS.premiseUpdate)
     const canCreateLocation = can(PERMISSIONS.premiseLocationCreate)
     const canUpdateLocation = can(PERMISSIONS.premiseLocationUpdate)
     const canDeleteLocation = can(PERMISSIONS.premiseLocationRevoke)
-    const canCreateBusinessType = can(PERMISSIONS.premiseBusinessCreate)
-    const canToggleBusinessType = can(PERMISSIONS.premiseBusinessRevoke)
-    const canManageProducts = can(PERMISSIONS.premiseWhitelistCreate)
-    const canDeleteProducts = can(PERMISSIONS.premiseWhitelistRevoke)
+    const canCreateBusinessType = canManageBusinessCatalog && hasExplicitPermission(PERMISSIONS.premiseBusinessCreate)
+    const canAssignPremiseBusinessType = canManageBusinessCatalog && hasExplicitPermission(PERMISSIONS.premiseBusinessAssign)
+    const canRevokePremiseBusinessType = canManageBusinessCatalog && hasExplicitPermission(PERMISSIONS.premiseBusinessRevoke)
+    const canToggleBusinessType = canManageBusinessCatalog && hasExplicitPermission(PERMISSIONS.premiseBusinessRevoke)
+    const canManageProducts = canManageBusinessCatalog
+        && (!hasWhitelistPermissions || can(PERMISSIONS.premiseWhitelistCreate))
+    const canDeleteProducts = canManageBusinessCatalog
+        && (!hasWhitelistPermissions || can(PERMISSIONS.premiseWhitelistRevoke))
     const [premises, setPremises] = useState<Premise[]>([])
     const [premiseMedia, setPremiseMedia] = useState<PremiseMedia[]>([])
     const [premiseImages, setPremiseImages] = useState<File[]>([])
@@ -226,14 +243,13 @@ export function PremisesModule({
     const [editingProductId, setEditingProductId] = useState<string | null>(null)
     const productLoadSequence = useRef(0)
     const premiseBusinessTypesLoadSequence = useRef(0)
-    const [premiseBusinessTypeProducts, setPremiseBusinessTypeProducts] = useState<{
-        businessTypeId: string
-        businessTypeName: string
-        products: ProductResponse[]
-    }[]>([])
+    const [premiseBusinessTypeProducts, setPremiseBusinessTypeProducts] = useState<PremiseBusinessTypeProductGroup[]>([])
     const [isLoadingPremiseBusinessTypes, setIsLoadingPremiseBusinessTypes] = useState(false)
     const [premiseBusinessTypesError, setPremiseBusinessTypesError] = useState<string | null>(null)
-    const [activeSubTab, setActiveSubTab] = useState<PremisesSubTab>("locations")
+    const [businessTypeToAssign, setBusinessTypeToAssign] = useState("")
+    const [isSavingPremiseBusinessType, setIsSavingPremiseBusinessType] = useState(false)
+    const [activeSubTab, setActiveSubTab] = useState<PremisesSubTab>(() => isCustomer ? "premises" : "locations")
+    const visibleSubTabs = isCustomer ? ["premises"] as PremisesSubTab[] : undefined
     const canAddInActiveTab = activeSubTab === "locations"
         ? canCreateLocation
         : activeSubTab === "business-types"
@@ -322,13 +338,34 @@ export function PremisesModule({
         const load = async () => {
             setIsLoadingPremises(true)
             setPremiseError(null)
-            console.log("start!");
             try {
-                console.log("start try!");
-                const [premiseModels, locationModels] = await Promise.all([
-                    premiseApi.getPremise(controller.signal),
-                    premiseApi.getLocations(controller.signal),
-                ]);
+                let premiseModels: PremiseModel[]
+                let locationModels: LocationModel[]
+                let imageModels: PremiseMediaModel[] = []
+                if (isCustomer) {
+                    if (!accountId) throw new Error("Không xác định được tài khoản để tải mặt bằng theo hợp đồng.")
+                    const contracts = await loadCursorPages(
+                        (cursor, signal) => contractApi.contracts(cursor, signal), controller.signal)
+                    const signedContracts = contracts.filter((contract: ContractModel) =>
+                        contract.contractAccountId.toLowerCase() === accountId.toLowerCase()
+                        && contract.contractStatus === "Signed")
+                    const premiseGroups = await Promise.all(signedContracts.map((contract) =>
+                        premiseApi.premisesByContract(contract.contractId, controller.signal)))
+                    const premiseIds = [...new Set(premiseGroups.flatMap((group) =>
+                        group.map((premise) => premise.premiseId)))]
+                    const premiseDetails = await Promise.all(premiseIds.map((id) =>
+                        premiseApi.getDetailsById(id, controller.signal)))
+                    premiseModels = premiseDetails.map((details) => details.premise)
+                    locationModels = premiseDetails.flatMap((details) => details.location ? [details.location] : [])
+                    imageModels = premiseDetails.flatMap((details) => details.images)
+                } else {
+                    const [allPremises, allLocations] = await Promise.all([
+                        premiseApi.getPremise(controller.signal),
+                        premiseApi.getLocations(controller.signal),
+                    ])
+                    premiseModels = allPremises
+                    locationModels = allLocations
+                }
 
                 if (!isActive) return
                 const activeLocations = locationModels
@@ -336,20 +373,21 @@ export function PremisesModule({
                 setLocations(activeLocations)
                 setPremises(premiseModels.map((premise) => toPremise(premise, activeLocations)))
                 setPremiseMedia([])
-                const imageModels: PremiseMediaModel[] = []
                 let failedImageRequests = 0
-                for (let offset = 0; offset < premiseModels.length; offset += 5) {
-                    if (controller.signal.aborted) return
-                    const imageBatch = await Promise.allSettled(
-                        premiseModels
-                            .slice(offset, offset + 5)
-                            .map((premise) => premiseApi.getImages(premise.premiseId, controller.signal)),
-                    )
-                    for (const result of imageBatch) {
-                        if (result.status === "fulfilled") {
-                            imageModels.push(...result.value)
-                        } else {
-                            failedImageRequests += 1
+                if (!isCustomer) {
+                    for (let offset = 0; offset < premiseModels.length; offset += 5) {
+                        if (controller.signal.aborted) return
+                        const imageBatch = await Promise.allSettled(
+                            premiseModels
+                                .slice(offset, offset + 5)
+                                .map((premise) => premiseApi.getImages(premise.premiseId, controller.signal)),
+                        )
+                        for (const result of imageBatch) {
+                            if (result.status === "fulfilled") {
+                                imageModels.push(...result.value)
+                            } else {
+                                failedImageRequests += 1
+                            }
                         }
                     }
                 }
@@ -364,7 +402,6 @@ export function PremisesModule({
             } catch (error) {
                 if (isActive && !controller.signal.aborted) {
                     setPremiseError(error instanceof Error ? error.message : "Không tải được dữ liệu mặt bằng.")
-                    console.log("load premise: " + premiseError);
                 }
             } finally {
                 if (isActive && !controller.signal.aborted) setIsLoadingPremises(false)
@@ -375,13 +412,18 @@ export function PremisesModule({
             isActive = false
             controller.abort()
         }
-    }, [])
+    }, [accountId, isCustomer])
 
     useEffect(() => {
         let isActive = true
         const controller = new AbortController()
 
         const loadBusinessTypes = async () => {
+            if (isCustomer) {
+                setBusinessTypes([])
+                setIsLoadingBusinessTypes(false)
+                return
+            }
             setIsLoadingBusinessTypes(true)
             setBusinessTypeError(null)
             try {
@@ -407,12 +449,17 @@ export function PremisesModule({
             isActive = false
             controller.abort()
         }
-    }, [])
+    }, [isCustomer])
 
     useEffect(() => {
         let isActive = true
 
         const loadProductCatalog = async () => {
+            if (isCustomer) {
+                setProductCatalog([])
+                setIsLoadingProductCatalog(false)
+                return
+            }
             setIsLoadingProductCatalog(true)
             setProductCatalogError(null)
             try {
@@ -433,7 +480,7 @@ export function PremisesModule({
         return () => {
             isActive = false
         }
-    }, [])
+    }, [isCustomer])
 
     const openAdd = () => {
         if (!canCreatePremise) return
@@ -467,6 +514,7 @@ export function PremisesModule({
         const loadSequence = ++premiseBusinessTypesLoadSequence.current
         setPremiseBusinessTypeProducts([])
         setPremiseBusinessTypesError(null)
+        setBusinessTypeToAssign("")
         setIsLoadingPremiseBusinessTypes(true)
         void premiseApi.getBusinessTypesByPremise(p.id)
             .then(async (assignedBusinessTypes) => {
@@ -491,6 +539,34 @@ export function PremisesModule({
                     setIsLoadingPremiseBusinessTypes(false)
                 }
             })
+    }
+
+    const handleAssignPremiseBusinessType = async () => {
+        if (!canAssignPremiseBusinessType || !selectedPremise || !businessTypeToAssign) return
+        setIsSavingPremiseBusinessType(true)
+        setPremiseBusinessTypesError(null)
+        try {
+            await premiseApi.addBusinessTypeToPremise(selectedPremise.id, businessTypeToAssign)
+            openView(selectedPremise)
+        } catch (error) {
+            setPremiseBusinessTypesError(error instanceof Error ? error.message : "Không thể thêm loại hình kinh doanh.")
+        } finally {
+            setIsSavingPremiseBusinessType(false)
+        }
+    }
+
+    const handleRemovePremiseBusinessType = async (businessTypeId: string) => {
+        if (!canRevokePremiseBusinessType || !selectedPremise) return
+        setIsSavingPremiseBusinessType(true)
+        setPremiseBusinessTypesError(null)
+        try {
+            await premiseApi.removeBusinessTypeFromPremise(selectedPremise.id, businessTypeId)
+            openView(selectedPremise)
+        } catch (error) {
+            setPremiseBusinessTypesError(error instanceof Error ? error.message : "Không thể gỡ loại hình kinh doanh.")
+        } finally {
+            setIsSavingPremiseBusinessType(false)
+        }
     }
 
     const startEditingPremise = () => {
@@ -681,13 +757,14 @@ export function PremisesModule({
     }
 
     const openAddBusinessType = () => {
+        if (!canCreateBusinessType) return
         setSelectedBusinessType(null)
         setBusinessForm({name: "", description: "", active: true})
         setBusinessModal("add")
     }
 
     const startEditingBusinessType = () => {
-        if (!selectedBusinessType) return
+        if (!canCreateBusinessType || !selectedBusinessType) return
         setBusinessForm({
             name: selectedBusinessType.name,
             description: selectedBusinessType.description ?? "",
@@ -989,6 +1066,7 @@ export function PremisesModule({
                 productCount={productCatalog.length}
                 premiseCount={premises.length}
                 onChange={setActiveSubTab}
+                visibleTabs={visibleSubTabs}
             />
 
             {activeSubTab === "locations" ? (
@@ -1429,14 +1507,14 @@ export function PremisesModule({
                                             </p>
                                         </div>
                                     </div>
-                                    <div className="flex justify-end">
+                                    {canCreateBusinessType && <div className="flex justify-end">
                                         <button
                                             onClick={startEditingBusinessType}
                                             className="px-4 py-2 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700"
                                         >
                                             Chỉnh sửa
                                         </button>
-                                    </div>
+                                    </div>}
                                 </div>
                             )}
                         </div>
@@ -1463,7 +1541,7 @@ export function PremisesModule({
                                     sản phẩm
                 </span>
                             </div>
-                            <div className="rounded-xl border border-gray-200 bg-slate-50 p-4 mb-4">
+                            {canManageProducts && <div className="rounded-xl border border-gray-200 bg-slate-50 p-4 mb-4">
                                 {editingProductId ? (
                                     <div className="grid gap-3 sm:grid-cols-2">
                                         <FormField label="Tên sản phẩm">
@@ -1563,7 +1641,7 @@ export function PremisesModule({
                                         </div>
                                     </>
                                 )}
-                            </div>
+                            </div>}
                             {productError && (
                                 <p role="alert" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
                                     {productError}
@@ -1601,14 +1679,14 @@ export function PremisesModule({
                               "Chưa có mô tả cho sản phẩm này."}
                         </span>
                       </span>
-                                            <button
+                                            {canManageProducts && <button
                                                 type="button"
                                                 onClick={() => handleEditWhitelistProduct(product)}
                                                 className="text-xs text-blue-600 hover:text-blue-800 transition-colors"
                                             >
                                                 Sửa
-                                            </button>
-                                            <button
+                                            </button>}
+                                            {canManageProducts && <button
                                                 type="button"
                                                 onClick={() => {
                                                     if (confirm(`Gỡ "${product.name}" khỏi ngành hàng này?`)) {
@@ -1618,7 +1696,7 @@ export function PremisesModule({
                                                 className="text-xs text-red-500 hover:text-red-700 transition-colors"
                                             >
                                                 Gỡ ngành hàng
-                                            </button>
+                                            </button>}
                                         </div>
                                     ))}
                                 {!isLoadingProducts && !whitelistProducts.some(
@@ -1711,7 +1789,7 @@ export function PremisesModule({
                         </select>
                     </FormField>
                     <FormField label="Giá thuê cơ bản (VND/tháng)">
-                        <input className={inputCls} type="number" min="0" step="1000" required value={form.basePrice} onChange={(event) => setForm({...form, basePrice: event.target.value})}/>
+                        <MoneyInput className={inputCls} min="0" step="1000" required value={form.basePrice} onValueChange={(basePrice) => setForm({...form, basePrice})}/>
                     </FormField>
                     <FormField label="Trạng thái">
                         <select
@@ -1835,11 +1913,11 @@ export function PremisesModule({
                     title={`${selectedPremise.name}`}
                     onClose={() => setModal(null)}
                     wide
-                    compact
+                    closePlacement="left"
                     panelClassName={premiseStatusSurface[selectedPremise.status]}
                 >
-                    <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.15fr)_minmax(22rem,0.85fr)]">
-                        <div className="space-y-3">
+                    <div className="grid grid-cols-1 gap-5 xl:grid-cols-4">
+                        <div className="space-y-3 xl:col-span-2">
                             {premiseMedia.some(
                                 (media) => media.premiseMediaPremiseId === selectedPremise.id,
                             ) && (
@@ -1972,13 +2050,38 @@ export function PremisesModule({
                                 <p className="text-sm text-gray-600">{selectedPremise.description}</p>
                             </div>
                         </div>
-                        <section className="min-w-0 max-h-[calc(100vh-12rem)] overflow-y-auto overscroll-contain rounded-xl border border-white/70 bg-white/70 p-4">
+                        <section className="min-w-0 max-h-[calc(100vh-12rem)] overflow-y-auto overscroll-contain rounded-xl border border-white/70 bg-white/70 p-4 xl:col-span-2">
                             <div className="mb-3">
                                 <h4 className="text-xs font-semibold text-gray-800">Ngành hàng và sản phẩm được
                                     phép</h4>
                                 <p className="mt-1 text-xs text-gray-500">Danh sách ngành hàng đã cấu hình cho mặt bằng
                                     và các sản phẩm được phép kinh doanh.</p>
                             </div>
+                            {canAssignPremiseBusinessType && (
+                                <div className="mb-4 flex flex-col gap-2 sm:flex-row">
+                                    <select
+                                        aria-label="Chọn business type để thêm vào mặt bằng"
+                                        className={`${selectCls} min-w-0 flex-1`}
+                                        value={businessTypeToAssign}
+                                        onChange={(event) => setBusinessTypeToAssign(event.target.value)}
+                                        disabled={isSavingPremiseBusinessType || isLoadingBusinessTypes}
+                                    >
+                                        <option value="">Chọn loại hình kinh doanh</option>
+                                        {businessTypes
+                                            .filter((item) => item.active && !premiseBusinessTypeProducts.some((assigned) => assigned.businessTypeId === item.businessTypeId))
+                                            .sort((left, right) => left.name.localeCompare(right.name, "vi"))
+                                            .map((item) => <option key={item.businessTypeId} value={item.businessTypeId}>{item.name}</option>)}
+                                    </select>
+                                    <button
+                                        type="button"
+                                        onClick={() => void handleAssignPremiseBusinessType()}
+                                        disabled={!businessTypeToAssign || isSavingPremiseBusinessType}
+                                        className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+                                    >
+                                        {isSavingPremiseBusinessType ? "Đang lưu..." : "Thêm"}
+                                    </button>
+                                </div>
+                            )}
                             {isLoadingPremiseBusinessTypes ? (
                                 <p className="py-4 text-center text-sm text-gray-500">Đang tải cấu hình kinh
                                     doanh...</p>
@@ -1987,39 +2090,45 @@ export function PremisesModule({
                                    className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{premiseBusinessTypesError}</p>
                             ) : premiseBusinessTypeProducts.length === 0 ? (
                                 <p className="rounded-lg border border-dashed border-gray-300 bg-white/60 px-3 py-4 text-center text-sm text-gray-500">
-                                    Chưa có business type được cấu hình cho mặt bằng này.
+                                    Chưa có loại mặt hàng được cấu hình cho mặt bằng này.
                                 </p>
                             ) : (
                                 <div className="space-y-3">
                                     {premiseBusinessTypeProducts.map((businessType) => (
-                                        <div key={businessType.businessTypeId}
-                                             className="rounded-lg border border-gray-100 bg-white p-3">
+                                        <div key={businessType.businessTypeId} className="rounded-lg border border-gray-100 bg-white p-3">
                                             <div className="flex flex-wrap items-center justify-between gap-2">
                                                 <p className="text-xs font-semibold text-gray-800">{businessType.businessTypeName}</p>
-                                                <span
-                                                    className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">
-                                                    {businessType.products.length} sản phẩm
-                                                </span>
+                                                <div className="flex items-center gap-2">
+                                                    <span className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">
+                                                        {businessType.products.length} sản phẩm
+                                                    </span>
+                                                    {canRevokePremiseBusinessType && <button
+                                                        type="button"
+                                                        onClick={() => void handleRemovePremiseBusinessType(businessType.businessTypeId)}
+                                                        disabled={isSavingPremiseBusinessType}
+                                                        className="rounded-md border border-red-200 px-2 py-1 text-xs font-medium text-red-600 transition hover:bg-red-50 disabled:opacity-50"
+                                                        aria-label={`Gỡ ${businessType.businessTypeName} khỏi mặt bằng`}
+                                                    >Gỡ</button>}
+                                                </div>
                                             </div>
                                             {businessType.products.length ? (
                                                 <ul className="mt-2 flex flex-wrap gap-2">
                                                     {businessType.products.map((product) => (
-                                                        <li key={product.productId}
-                                                            className="rounded-md bg-gray-50 px-2.5 py-1 text-xs text-gray-700">
+                                                        <li key={product.productId} className="rounded-md bg-gray-50 px-2.5 py-1 text-xs text-gray-700">
                                                             {product.productName}
                                                         </li>
                                                     ))}
                                                 </ul>
-                                            ) : (
-                                                <p className="mt-2 text-xs text-gray-500">Chưa có sản phẩm được phép cho
-                                                    business type này.</p>
-                                            )}
+                                            ) : <p className="mt-2 text-xs text-gray-500">Chưa có sản phẩm được phép cho business type này.</p>}
                                         </div>
                                     ))}
                                 </div>
                             )}
                         </section>
-                        <div className="lg:col-span-2 flex justify-end gap-2 border-t border-white/60 pt-4">
+                        <div className="min-w-0 xl:col-span-2">
+                            <PremiseLocationMap location={selectedPremise.location} name={selectedPremise.name}/>
+                        </div>
+                        <div className="col-span-full flex justify-end gap-2 border-t border-white/60 pt-4">
                             {canUpdatePremise && selectedPremise.status !== "deleted" && <button
                                 type="button"
                                 onClick={() => void handleDeletePremise()}

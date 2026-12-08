@@ -10,6 +10,57 @@ export type UserProfileModel = {
     userProfileAvatarUrl: string | null
 }
 
+export type ApiProfile = {
+    identityCode?: string
+    accountId?: string
+    firstName?: string | null
+    lastName?: string | null
+    dateOfBirth?: string | null
+    gender?: UserProfileModel["userProfileGender"]
+    phoneNumber?: string | null
+    address?: string | null
+    avatarUrl?: string | null
+    userProfileId?: string
+    userProfileAccountId?: string
+    userProfileFirstName?: string | null
+    userProfileLastName?: string | null
+    userProfileDateOfBirth?: string | null
+    userProfileGender?: UserProfileModel["userProfileGender"]
+    userProfilePhoneNumber?: string | null
+    userProfileAddress?: string | null
+    userProfileAvatarUrl?: string | null
+}
+
+export type ApiAccount = {
+    accountId: string
+    email?: string
+    accountEmail?: string
+    isActive?: boolean
+    accountIsActive?: boolean
+    accountGoogleId?: string | null
+    roleCodes?: string[]
+    rolePermissionCodes?: string[]
+    additionalPermissionCodes?: string[]
+    permissionCodes?: string[]
+    accountCreatedAt?: string
+    accountUpdatedAt?: string
+    roles?: RoleModel[]
+    additionalPermissions?: PermissionModel[]
+    userProfile?: ApiProfile | null
+}
+
+export type UserProfileDraft = {
+    firstName: string
+    lastName: string
+    dateOfBirth: string
+    gender: NonNullable<UserProfileModel["userProfileGender"]>
+    phoneNumber: string
+    address: string
+    avatarUrl: string
+}
+
+export type AccountProfileDraft = UserProfileDraft & { identityCode: string }
+
 export type PermissionModel = {
     permissionId: string
     permissionCode: string

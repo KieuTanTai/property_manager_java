@@ -16,8 +16,7 @@ class NotificationWebSocketHandlerTest {
     void queuesSignalRHandshakeUntilUpstreamWebSocketIsReady() {
         WebSocketSession client = mock(WebSocketSession.class);
         WebSocket upstream = mock(WebSocket.class);
-        NotificationWebSocketHandler.RelayConnection connection =
-                new NotificationWebSocketHandler.RelayConnection(client);
+        RelayConnection connection = new RelayConnection(client);
 
         connection.sendText("{\"protocol\":\"json\",\"version\":1}\u001e", true);
         connection.sendText("{\"type\":6}\u001e", true);
@@ -35,8 +34,7 @@ class NotificationWebSocketHandlerTest {
     void closesUpstreamWhenClientDisconnectsBeforeUpstreamConnects() {
         WebSocketSession client = mock(WebSocketSession.class);
         WebSocket upstream = mock(WebSocket.class);
-        NotificationWebSocketHandler.RelayConnection connection =
-                new NotificationWebSocketHandler.RelayConnection(client);
+        RelayConnection connection = new RelayConnection(client);
 
         connection.close(org.springframework.web.socket.CloseStatus.NORMAL);
         connection.attach(upstream);

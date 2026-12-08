@@ -1,7 +1,8 @@
-import {type FormEvent, useEffect, useState} from "react"
+import {type SubmitEvent, useEffect, useState} from "react"
 import {identityApi} from "@/api/identity"
-import type {PermissionModel, RoleModel, UserProfileModel} from "@/types/identity"
+import type {PermissionModel, RoleModel, UserProfileDraft, UserProfileModel} from "@/types/identity"
 import {dateLabel} from "@/scripts/identity"
+import {formatDate, toDateInput} from "@/scripts/format"
 import {compressImageToDataUrl} from "@/utils/compressImage"
 import type {ManagerModule as Module, ManagerWorkspaceProps as Props} from "../../types/manager"
 import {AccountsModule} from "./AccountsModule"
@@ -14,8 +15,9 @@ import {RegulationsModule} from "./RegulationsModule"
 import {StatisticsModule} from "./StatisticsModule"
 import {TicketsModule} from "./TicketsModule"
 import {ViolationsModule} from "./ViolationsModule"
-import {Modal} from "./shared"
+import {DateInput, Modal} from "./shared"
 import {hasAnyPermissionForRole, hasPermission, hasRole, PERMISSIONS} from "@/utils/authorization"
+import {isVietnamesePhoneNumberValid, VIETNAMESE_PHONE_NUMBER_ERROR, VIETNAMESE_PHONE_NUMBER_PATTERN} from "@/utils/phoneValidation"
 
 const NAV: {
     id: Module;
@@ -52,7 +54,7 @@ const NAV: {
         id: "regulations",
         label: "Quy định",
         icon: "gavel",
-        canView: (permissions, roles) => hasAnyPermissionForRole(permissions, roles, PERMISSIONS.contractRegulationRead, PERMISSIONS.contractRegulationReadOwn)
+        canView: (_permissions, roles) => roles.length > 0
     },
     {
         id: "violations",
@@ -64,13 +66,14 @@ const NAV: {
         id: "tickets",
         label: "Yêu cầu",
         icon: "confirmation_number",
-        canView: (permissions, roles) => hasAnyPermissionForRole(permissions, roles, PERMISSIONS.ticketReadList, PERMISSIONS.ticketReadOwn, PERMISSIONS.ticketViolationCreate)
+        canView: (permissions, roles) => roles.length > 0 || hasAnyPermissionForRole(permissions, roles, PERMISSIONS.ticketReadList, PERMISSIONS.ticketReadOwn, PERMISSIONS.ticketViolationCreate)
     },
     {
         id: "notifications",
         label: "Thông báo",
         icon: "notifications",
-        canView: (permissions, roles) => hasPermission(permissions, PERMISSIONS.notificationReadOwn, roles)
+        canView: (permissions, roles, management) =>
+            hasPermission(permissions, PERMISSIONS.notificationReadOwn, roles) || management
     },
     {
         id: "premises",
@@ -86,15 +89,18 @@ const NAV: {
     },
 ]
 
-type OwnProfileDraft = {
-    firstName: string
-    lastName: string
-    dateOfBirth: string
-    gender: NonNullable<UserProfileModel["userProfileGender"]>
-    phoneNumber: string
-    address: string
-    avatarUrl: string
-}
+const getInitialModule = (): Module =>
+    new URLSearchParams(window.location.search).get("module") === "invoices"
+        ? "invoices"
+        : "dashboard"
+
+type WorkspaceTheme = "light" | "dim" | "dark"
+const WORKSPACE_THEME_KEY = "managerspace.workspace-theme"
+const workspaceThemes: {id: WorkspaceTheme; label: string; icon: string}[] = [
+    {id: "light", label: "Sáng", icon: "light_mode"},
+    {id: "dim", label: "Dịu", icon: "contrast"},
+    {id: "dark", label: "Tối", icon: "dark_mode"},
+]
 
 export function ManagerWorkspace({
                                      accountId,
@@ -106,7 +112,11 @@ export function ManagerWorkspace({
                                      onLogout,
                                      onHome
                                  }: Props) {
-    const [active, setActive] = useState<Module>("dashboard")
+    const [active, setActive] = useState<Module>(getInitialModule)
+    const [workspaceTheme, setWorkspaceTheme] = useState<WorkspaceTheme>(() => {
+        const saved = localStorage.getItem(WORKSPACE_THEME_KEY)
+        return saved === "dim" || saved === "dark" ? saved : "light"
+    })
     const [isAccountDetailsOpen, setIsAccountDetailsOpen] = useState(false)
     const [profile, setProfile] = useState<UserProfileModel | null>(null)
     const [roles, setRoles] = useState<RoleModel[]>([])
@@ -114,7 +124,7 @@ export function ManagerWorkspace({
     const [profileLoading, setProfileLoading] = useState(false)
     const [profileError, setProfileError] = useState<string | null>(null)
     const [isEditingOwnProfile, setIsEditingOwnProfile] = useState(false)
-    const [ownProfileDraft, setOwnProfileDraft] = useState<OwnProfileDraft>({
+    const [ownProfileDraft, setOwnProfileDraft] = useState<UserProfileDraft>({
         firstName: "",
         lastName: "",
         dateOfBirth: "",
@@ -131,16 +141,48 @@ export function ManagerWorkspace({
     const [passwordSaving, setPasswordSaving] = useState(false)
     const [passwordNotice, setPasswordNotice] = useState<string | null>(null)
     const [passwordError, setPasswordError] = useState<string | null>(null)
+    const [isChangingOwnPassword, setIsChangingOwnPassword] = useState(false)
     const isManagementRole = hasRole(roleCodes, "ADMIN", "MANAGER")
     const can = (permission: string) => hasPermission(permissionCodes, permission, roleCodes)
     const canAny = (...permissions: string[]) => hasAnyPermissionForRole(permissionCodes, roleCodes, ...permissions)
+    const hasRegulationPermissions = hasAnyPermissionForRole(
+        permissionCodes,
+        [],
+        PERMISSIONS.contractRegulationCreate,
+        PERMISSIONS.contractRegulationUpdate
+    )
+    // Placeholder until regulation permissions are provisioned in the database: manager/admin
+    // can manage regulations; every other role remains read-only.
+    const canManageRegulations = hasRole(roleCodes, "MANAGER", "ADMIN")
+    const canCreateRegulations = hasRegulationPermissions
+        ? hasPermission(permissionCodes, PERMISSIONS.contractRegulationCreate)
+        : canManageRegulations
+    const canUpdateRegulations = hasRegulationPermissions
+        ? hasPermission(permissionCodes, PERMISSIONS.contractRegulationUpdate)
+        : canManageRegulations
+    const canRevokeRegulations = hasRegulationPermissions
+        ? hasPermission(permissionCodes, PERMISSIONS.contractRegulationRevoke)
+        : canManageRegulations
     const nav = NAV.filter((item) => item.canView(permissionCodes, roleCodes, isManagementRole))
     const currentActive = nav.some((item) => item.id === active) ? active : nav[0]?.id
     const canReadAllTickets = can(PERMISSIONS.ticketReadList)
     const canReadOwnTickets = can(PERMISSIONS.ticketReadOwn)
+    const hasExplicitNotificationReadOwn = hasPermission(permissionCodes, PERMISSIONS.notificationReadOwn)
     const canViewOwnContracts = can(PERMISSIONS.contractReadOwn)
     const canViewOwnViolations = can(PERMISSIONS.contractViolationReadOwn)
     const accountInitial = email.charAt(0).toUpperCase()
+
+    useEffect(() => {
+        localStorage.setItem(WORKSPACE_THEME_KEY, workspaceTheme)
+    }, [workspaceTheme])
+
+    useEffect(() => {
+        const url = new URL(window.location.href)
+        if (!url.searchParams.has("module") && !url.searchParams.has("invoiceTab")) return
+        url.searchParams.delete("module")
+        url.searchParams.delete("invoiceTab")
+        window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`)
+    }, [])
 
     useEffect(() => {
         let active = true
@@ -204,7 +246,7 @@ export function ManagerWorkspace({
         setOwnProfileDraft({
             firstName: profile.userProfileFirstName ?? "",
             lastName: profile.userProfileLastName ?? "",
-            dateOfBirth: profile.userProfileDateOfBirth?.slice(0, 10) ?? "",
+            dateOfBirth: profile.userProfileDateOfBirth ? toDateInput(profile.userProfileDateOfBirth) : "",
             gender: profile.userProfileGender ?? "Unspecified",
             phoneNumber: profile.userProfilePhoneNumber ?? "",
             address: profile.userProfileAddress ?? "",
@@ -215,9 +257,13 @@ export function ManagerWorkspace({
         setIsEditingOwnProfile(true)
     }
 
-    const saveOwnProfile = async (event: FormEvent<HTMLFormElement>) => {
+    const saveOwnProfile = async (event: SubmitEvent<HTMLFormElement>) => {
         event.preventDefault()
         if (!profile) return
+        if (ownProfileDraft.phoneNumber.trim() && !isVietnamesePhoneNumberValid(ownProfileDraft.phoneNumber)) {
+            setProfileError(VIETNAMESE_PHONE_NUMBER_ERROR)
+            return
+        }
         setOwnProfileSaving(true)
         setOwnProfileNotice(null)
         setProfileError(null)
@@ -247,7 +293,7 @@ export function ManagerWorkspace({
         }
     }
 
-    const createOwnProfile = async (event: FormEvent<HTMLFormElement>) => {
+    const createOwnProfile = async (event: SubmitEvent<HTMLFormElement>) => {
         event.preventDefault()
         if (!/^\d{12}$/.test(identityCodeDraft)) return
         setOwnProfileSaving(true)
@@ -265,7 +311,7 @@ export function ManagerWorkspace({
         }
     }
 
-    const changeOwnPassword = async (event: FormEvent<HTMLFormElement>) => {
+    const changeOwnPassword = async (event: SubmitEvent<HTMLFormElement>) => {
         event.preventDefault()
         setPasswordError(null)
         setPasswordNotice(null)
@@ -283,6 +329,7 @@ export function ManagerWorkspace({
             setPasswordDraft({oldPassword: "", newPassword: "", confirmPassword: ""})
             onPasswordChanged()
             setPasswordNotice("Đã cập nhật mật khẩu.")
+            setIsChangingOwnPassword(false)
         } catch (cause) {
             setPasswordError(cause instanceof Error ? cause.message : "Không cập nhật được mật khẩu.")
         } finally {
@@ -296,13 +343,13 @@ export function ManagerWorkspace({
         permissionCodes.some((code) => code.toUpperCase() === permission.permissionCode.toUpperCase()))
 
     return (
-        <div className="flex h-dvh overflow-hidden" style={{fontFamily: "Open Sans, sans-serif"}}>
-            <aside className="sticky top-0 flex h-dvh w-56 shrink-0 flex-col" style={{background: "#0f1629"}}>
+        <div className="manager-workspace flex h-dvh overflow-hidden" data-theme={workspaceTheme} style={{fontFamily: "Open Sans, sans-serif"}}>
+            <aside className="manager-sidebar sticky top-0 flex h-dvh w-64 shrink-0 flex-col">
                 <div className="border-b px-5 py-5" style={{borderColor: "rgba(255,255,255,0.06)"}}>
                     <div className="flex items-center gap-2.5">
                         <div
-                            className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-500 text-xs font-bold text-white"
-                            style={{fontFamily: "Open Sans, sans-serif"}}>M
+                            className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-300 to-sky-400 text-white shadow-lg shadow-teal-900/20"
+                            style={{fontFamily: "Open Sans, sans-serif"}}><span className="material-symbols-outlined" aria-hidden="true">apartment</span>
                         </div>
                         <div>
                             <div className="text-sm font-semibold leading-tight text-white"
@@ -319,7 +366,7 @@ export function ManagerWorkspace({
                             <button
                                 key={item.id}
                                 onClick={() => setActive(item.id)}
-                                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition-all ${currentActive === item.id ? "bg-blue-600 text-white" : "hover:bg-white/5"}`}
+                                className={`manager-nav-item flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-all ${currentActive === item.id ? "is-active" : ""}`}
                                 style={{color: currentActive === item.id ? "#fff" : "rgba(255,255,255,0.55)"}}
                             >
                                 <span className="material-symbols-outlined w-4 text-center text-[18px] leading-none"
@@ -332,7 +379,12 @@ export function ManagerWorkspace({
 
                 <div className="border-t px-3 py-4" style={{borderColor: "rgba(255,255,255,0.06)"}}>
                     <div className="flex items-center gap-3 px-2">
-                        <button type="button" onClick={() => setIsAccountDetailsOpen(true)}
+                        <button type="button" onClick={() => {
+                            setIsChangingOwnPassword(false)
+                            setPasswordDraft({oldPassword: "", newPassword: "", confirmPassword: ""})
+                            setPasswordError(null)
+                            setIsAccountDetailsOpen(true)
+                        }}
                                 aria-label="Xem tài khoản của tôi"
                                 title="Tài khoản của tôi"
                                 className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-full bg-linear-to-br from-blue-400 to-violet-500 text-xs font-bold text-white ring-offset-2 transition hover:ring-2 hover:ring-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-400">{profile?.userProfileAvatarUrl ?
@@ -353,25 +405,35 @@ export function ManagerWorkspace({
                 </div>
             </aside>
 
-            <main className="flex h-dvh min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-                <header
-                    className="flex shrink-0 items-center justify-between border-b border-gray-100 bg-white px-8 py-3">
-                    <div className="text-xs text-gray-400">{nav.find((item) => item.id === currentActive)?.label}</div>
-                    <div className="flex items-center gap-4">
+            <main className="manager-main flex h-dvh min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                <header className="manager-topbar flex shrink-0 items-center justify-between px-6 py-3 lg:px-9">
+                    <div className="flex items-center gap-3 text-sm font-semibold">
+                        <span className="material-symbols-outlined text-teal-600" aria-hidden="true">{nav.find((item) => item.id === currentActive)?.icon}</span>
+                        {nav.find((item) => item.id === currentActive)?.label}
+                    </div>
+                    <div className="flex items-center gap-3">
+                        <div className="manager-theme-switch flex items-center rounded-xl p-1" role="group" aria-label="Chế độ hiển thị">
+                            {workspaceThemes.map((theme) => <button key={theme.id} type="button"
+                                aria-label={`Chế độ ${theme.label.toLowerCase()}`} aria-pressed={workspaceTheme === theme.id}
+                                title={theme.label} onClick={() => setWorkspaceTheme(theme.id)}
+                                className={`manager-theme-option flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition ${workspaceTheme === theme.id ? "is-active" : ""}`}>
+                                <span className="material-symbols-outlined text-[17px]" aria-hidden="true">{theme.icon}</span><span className="hidden sm:inline">{theme.label}</span>
+                            </button>)}
+                        </div>
                         <button type="button" onClick={onHome}
-                                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">Về
+                                className="manager-home-button rounded-xl px-3.5 py-2 text-xs font-semibold">Về
                             trang chủ
                         </button>
                         <div className="text-xs text-gray-400"
-                             style={{fontFamily: "Open Sans, sans-serif"}}>{new Intl.DateTimeFormat("vi-VN").format(new Date())}</div>
+                             style={{fontFamily: "Open Sans, sans-serif"}}>{formatDate(new Date())}</div>
                         <div className="h-2 w-2 rounded-full bg-emerald-400" title="Hệ thống hoạt động bình thường"/>
                     </div>
                 </header>
-                <div className="min-h-0 flex-1 overflow-y-auto p-8">
+                <div className="manager-content min-h-0 flex-1 overflow-y-auto p-5 lg:p-8">
                     {currentActive === "dashboard" && <Dashboard/>}
                     {currentActive === "statistics" && <StatisticsModule/>}
                     {currentActive === "premises" &&
-                        <PremisesModule roleCodes={roleCodes} permissionCodes={permissionCodes}/>}
+                        <PremisesModule roleCodes={roleCodes} permissionCodes={permissionCodes} accountId={accountId}/>}
                     {currentActive === "contracts" &&
                         <ContractsModule accountId={accountId} readOnly={!can(PERMISSIONS.contractUpdate)}
                                          canCreate={can(PERMISSIONS.contractCreate)}
@@ -381,15 +443,19 @@ export function ManagerWorkspace({
                         <InvoicesModule roleCodes={roleCodes} permissionCodes={permissionCodes} accountId={accountId}
                                         ownOnly={can(PERMISSIONS.invoiceReadOwn) && !can(PERMISSIONS.invoiceReadList)}/>}
                     {currentActive === "regulations" && <RegulationsModule
-                        readOnly={!canAny(PERMISSIONS.contractRegulationCreate, PERMISSIONS.contractRegulationUpdate, PERMISSIONS.contractRegulationRevoke)}/>}
+                        canCreate={canCreateRegulations}
+                        canUpdate={canUpdateRegulations}
+                        canRevoke={canRevokeRegulations}/>}
                     {currentActive === "violations" &&
                         <ViolationsModule accountId={accountId} readOnly={!can("CONTRACT_VIOLATION_UPDATE")}
                                           ownOnly={canViewOwnViolations && !can(PERMISSIONS.contractViolationRead)}/>}
-                    {currentActive === "tickets" && <TicketsModule accountId={accountId} ownOnly={!canReadAllTickets}
+                    {currentActive === "tickets" && <TicketsModule accountId={accountId} roleCodes={roleCodes}
+                                                                   ownOnly={!canReadAllTickets}
                                                                    canCreateViolation={can(PERMISSIONS.ticketViolationCreate)}
                                                                    canReadOwn={canReadOwnTickets}/>}
                     {currentActive === "notifications" &&
-                        <TicketsModule accountId={accountId} customerMode ownOnly={!isManagementRole}
+                        <TicketsModule key={`notifications-${accountId}`} accountId={accountId} customerMode ownOnly={!isManagementRole}
+                                       notificationsAll={isManagementRole && !hasExplicitNotificationReadOwn}
                                        roleCodes={roleCodes}
                                        canReadOwn={canReadOwnTickets}/>}
                     {currentActive === "accounts" &&
@@ -399,7 +465,10 @@ export function ManagerWorkspace({
                 </div>
             </main>
             {isAccountDetailsOpen &&
-                <Modal title="Tài khoản của tôi" onClose={() => setIsAccountDetailsOpen(false)} wide>
+                <Modal title="Tài khoản của tôi" onClose={() => {
+                    setIsAccountDetailsOpen(false)
+                    setIsChangingOwnPassword(false)
+                }} wide>
                     <div className="grid gap-4 xl:grid-cols-2">
                         <section className="rounded-lg border border-slate-100 p-4">
                             <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Thông tin
@@ -439,7 +508,7 @@ export function ManagerWorkspace({
                                             value={ownProfileDraft.gender}
                                             onChange={(event) => setOwnProfileDraft((draft) => ({
                                                 ...draft,
-                                                gender: event.target.value as OwnProfileDraft["gender"]
+                                                gender: event.target.value as UserProfileDraft["gender"]
                                             }))}
                                             className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm">
                                             <option value="Unspecified">Chưa xác định</option>
@@ -460,20 +529,23 @@ export function ManagerWorkspace({
                                                                                                 firstName: event.target.value
                                                                                             }))}
                                                                                             className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"/></label>
-                                        <label className="text-xs text-slate-600">Ngày sinh<input type="date"
-                                                                                                  value={ownProfileDraft.dateOfBirth}
-                                                                                                  onChange={(event) => setOwnProfileDraft((draft) => ({
-                                                                                                      ...draft,
-                                                                                                      dateOfBirth: event.target.value
-                                                                                                  }))}
-                                                                                                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"/></label>
-                                        <label className="text-xs text-slate-600">Điện thoại<input maxLength={10}
+                                        <label className="text-xs text-slate-600">Ngày sinh<DateInput
+                                            value={ownProfileDraft.dateOfBirth}
+                                            onChange={(value) => setOwnProfileDraft((draft) => ({
+                                                ...draft,
+                                                dateOfBirth: value
+                                            }))}
+                                            className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"/></label>
+                                        <label className="text-xs text-slate-600">Điện thoại<input type="tel" inputMode="numeric" maxLength={10}
+                                                                                                   pattern={VIETNAMESE_PHONE_NUMBER_PATTERN}
                                                                                                    value={ownProfileDraft.phoneNumber}
                                                                                                    onChange={(event) => setOwnProfileDraft((draft) => ({
                                                                                                        ...draft,
                                                                                                        phoneNumber: event.target.value
                                                                                                    }))}
-                                                                                                   className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"/></label>
+                                                                                                   className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"/>
+                                            {ownProfileDraft.phoneNumber && !isVietnamesePhoneNumberValid(ownProfileDraft.phoneNumber) && <span className="mt-1 block text-xs text-rose-600">{VIETNAMESE_PHONE_NUMBER_ERROR}</span>}
+                                        </label>
                                         <label className="text-xs text-slate-600 sm:col-span-2">Địa chỉ<input
                                             maxLength={255} value={ownProfileDraft.address}
                                             onChange={(event) => setOwnProfileDraft((draft) => ({
@@ -506,7 +578,7 @@ export function ManagerWorkspace({
                                         <dt className="text-slate-500">Mã hồ sơ</dt>
                                         <dd className="break-all">{profile.userProfileId}</dd>
                                         <dt className="text-slate-500">Họ tên</dt>
-                                        <dd>{[profile.userProfileLastName, profile.userProfileFirstName].filter(Boolean).join(" ") || "—"}</dd>
+                                        <dd>{[profile.userProfileLastName, profile.userProfileFirstName].map((part) => part?.trim()).filter(Boolean).join(" ") || "—"}</dd>
                                         <dt className="text-slate-500">Ngày sinh</dt>
                                         <dd>{profile.userProfileDateOfBirth ? dateLabel(profile.userProfileDateOfBirth) : "—"}</dd>
                                         <dt className="text-slate-500">Giới tính</dt>
@@ -560,12 +632,20 @@ export function ManagerWorkspace({
                         </section>
                     </div>
                     <section className="mt-4 rounded-lg border border-slate-100 p-4">
-                        <h2 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Mật khẩu</h2>
+                        <div className="mb-2 flex items-center justify-between gap-3">
+                            <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Mật khẩu</h2>
+                            {!isChangingOwnPassword && <button type="button" onClick={() => {
+                                setPasswordError(null)
+                                setPasswordNotice(null)
+                                setIsChangingOwnPassword(true)
+                            }} className="rounded-lg border border-teal-200 px-3 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-50">Cập nhật mật khẩu</button>}
+                        </div>
+                        {passwordNotice && <p role="status"
+                                              className="mb-3 rounded-lg bg-emerald-50 p-2 text-xs text-emerald-700">{passwordNotice}</p>}
+                        {isChangingOwnPassword && <>
                         <p className="mb-3 text-xs text-slate-500">{hasPassword ? "Nhập mật khẩu hiện tại để xác nhận thay đổi." : "Tài khoản chưa có mật khẩu. Hãy tạo mật khẩu để có thể đăng nhập bằng email."}</p>
                         {passwordError && <p role="alert"
                                              className="mb-3 rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{passwordError}</p>}
-                        {passwordNotice && <p role="status"
-                                              className="mb-3 rounded-lg bg-emerald-50 p-2 text-xs text-emerald-700">{passwordNotice}</p>}
                         <form onSubmit={changeOwnPassword} className="grid gap-3 sm:grid-cols-3">
                             {hasPassword && <label className="text-xs text-slate-600">Mật khẩu hiện tại<input required
                                                                                                               type="password"
@@ -595,10 +675,16 @@ export function ManagerWorkspace({
                                                                                                   }))}
                                                                                                   className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"/></label>
                             <div className="sm:col-span-3">
+                                <button type="button" disabled={passwordSaving} onClick={() => {
+                                    setPasswordDraft({oldPassword: "", newPassword: "", confirmPassword: ""})
+                                    setPasswordError(null)
+                                    setIsChangingOwnPassword(false)
+                                }} className="mr-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700">Hủy</button>
                                 <button disabled={passwordSaving}
                                         className="rounded-lg bg-teal-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">{passwordSaving ? "Đang lưu..." : "Cập nhật mật khẩu"}</button>
                             </div>
                         </form>
+                        </>}
                     </section>
                     <div className="mt-4 flex justify-end">
                         <button type="button" onClick={() => setIsAccountDetailsOpen(false)}

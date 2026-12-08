@@ -2,12 +2,15 @@ import React, {useEffect, useMemo, useRef, useState} from "react"
 import {APP_SETTINGS} from "@/config/appSettings"
 import {contractApi} from "@/api/contracts"
 import {identityApi} from "@/api/identity"
-import {premiseApi, type PublicPremise} from "@/api/premise"
+import {premiseApi} from "@/api/premise"
+import type {PublicPremise} from "@/types/premise"
 import type {ContactInfoModel} from "@/types/contracts"
 import {Modal, PremiseStatusBadge, premiseStatusSurface, ProcessingForm, usePopupTransition} from "../modules/shared"
 import {PublicHomeProps} from "@/components/public/types.ts";
 import debounce from "lodash.debounce"
 import {MyAccountDialog} from "./MyAccountDialog"
+import {PremiseLocationMap} from "./PremiseLocationMap"
+import {isVietnamesePhoneNumberValid, VIETNAMESE_PHONE_NUMBER_ERROR, VIETNAMESE_PHONE_NUMBER_PATTERN} from "@/utils/phoneValidation"
 
 const PREMISE_STATUS_TABS = [
     {key: "all", label: "Tất cả"},
@@ -22,9 +25,16 @@ const PREMISE_STATUS_TABS = [
 type PremiseStatusTab = (typeof PREMISE_STATUS_TABS)[number]["key"]
 
 const formatArea = (value: string) => value.replace(/m²?$/i, " m²")
+const formatPrice = (value: number) => `${Math.round(value).toLocaleString("vi-VN")} ₫`
+const PRICE_STEP = 100_000
+const PREMISES_PAGE_SIZE = 12
 const parseArea = (value: string) => {
     const match = value.replace(",", ".").match(/[0-9]+(?:\.[0-9]+)?/)
     return match ? Number(match[0]) : null
+}
+const cityFromLocation = (location: string) => {
+    const segments = location.split(",").map((segment) => segment.trim()).filter(Boolean)
+    return (segments[segments.length - 1] ?? location).replace(/^(?:tp\.?|thành phố|tỉnh)\s*/i, "").trim()
 }
 
 export function PublicHome({
@@ -36,11 +46,17 @@ export function PublicHome({
                                onLogout,
                                onPasswordChanged
                            }: PublicHomeProps) {
+    const managerNavigationDisabled = Boolean(session && session.roleCodes.length === 0)
     const [query, setQuery] = useState("")
     const [areaRange, setAreaRange] = useState<[number, number] | null>(null)
+    const [cityFilter, setCityFilter] = useState("")
+    const [priceRange, setPriceRange] = useState<[number, number] | null>(null)
     const [isAreaFilterOpen, setIsAreaFilterOpen] = useState(false)
+    const [isPriceFilterOpen, setIsPriceFilterOpen] = useState(false)
     const areaFilterRef = useRef<HTMLDivElement>(null)
+    const priceFilterRef = useRef<HTMLDivElement>(null)
     const [activeAreaThumb, setActiveAreaThumb] = useState<"min" | "max">("max")
+    const [activePriceThumb, setActivePriceThumb] = useState<"min" | "max">("max")
     const [allPremises, setAllPremises] = useState<PublicPremise[]>([])
     const [premisesLoading, setPremisesLoading] = useState(true)
     const [premisesError, setPremisesError] = useState<string | null>(null)
@@ -62,6 +78,21 @@ export function PublicHome({
             document.removeEventListener("keydown", closeOnEscape)
         }
     }, [isAreaFilterOpen])
+    useEffect(() => {
+        if (!isPriceFilterOpen) return
+        const closeOnOutside = (event: PointerEvent) => {
+            if (!priceFilterRef.current?.contains(event.target as Node)) setIsPriceFilterOpen(false)
+        }
+        const closeOnEscape = (event: KeyboardEvent) => {
+            if (event.key === "Escape") setIsPriceFilterOpen(false)
+        }
+        document.addEventListener("pointerdown", closeOnOutside)
+        document.addEventListener("keydown", closeOnEscape)
+        return () => {
+            document.removeEventListener("pointerdown", closeOnOutside)
+            document.removeEventListener("keydown", closeOnEscape)
+        }
+    }, [isPriceFilterOpen])
     useEffect(() => {
         const elements = [["about", aboutRef.current], ["spaces", spacesRef.current], ["contact", footerRef.current]] as const
         if (typeof IntersectionObserver === "undefined") {
@@ -191,11 +222,25 @@ export function PublicHome({
         const max = Math.ceil(Math.max(...areas))
         return {min, max: max > min ? max : min + 1}
     }, [allPremises])
+    const priceBounds = useMemo(() => {
+        const prices = allPremises.map((premise) => premise.basePrice).filter((price) => Number.isFinite(price) && price >= 0)
+        if (prices.length === 0) return {min: 0, max: PRICE_STEP}
+        const min = Math.floor(Math.min(...prices) / PRICE_STEP) * PRICE_STEP
+        const max = Math.ceil(Math.max(...prices) / PRICE_STEP) * PRICE_STEP
+        return {min, max: max > min ? max : min + PRICE_STEP}
+    }, [allPremises])
+    const cities = useMemo(() => [...new Set(allPremises.map((premise) => cityFromLocation(premise.location)).filter(Boolean))]
+        .sort((left, right) => left.localeCompare(right, "vi")), [allPremises])
     const selectedMinArea = areaRange?.[0] ?? areaBounds.min
     const selectedMaxArea = areaRange?.[1] ?? areaBounds.max
+    const selectedMinPrice = priceRange?.[0] ?? priceBounds.min
+    const selectedMaxPrice = priceRange?.[1] ?? priceBounds.max
     const areaSpan = areaBounds.max - areaBounds.min
     const selectedMinPercent = areaSpan > 0 ? ((selectedMinArea - areaBounds.min) / areaSpan) * 100 : 0
     const selectedMaxPercent = areaSpan > 0 ? ((selectedMaxArea - areaBounds.min) / areaSpan) * 100 : 100
+    const priceSpan = priceBounds.max - priceBounds.min
+    const selectedMinPricePercent = priceSpan > 0 ? ((selectedMinPrice - priceBounds.min) / priceSpan) * 100 : 0
+    const selectedMaxPricePercent = priceSpan > 0 ? ((selectedMaxPrice - priceBounds.min) / priceSpan) * 100 : 100
     const heroPremise = availablePremises[0] ?? allPremises[0] ?? null
     const heroMedia = heroPremise?.media ?? []
     const selectedPremiseMedia = selectedPremise
@@ -206,11 +251,13 @@ export function PublicHome({
         const area = parseArea(premise.area)
         return searchText.includes(debouncedQuery.trim().toLowerCase())
             && (areaRange === null || (area !== null && area >= selectedMinArea && area <= selectedMaxArea))
+            && (!cityFilter || cityFromLocation(premise.location) === cityFilter)
+            && (priceRange === null || (premise.basePrice >= selectedMinPrice && premise.basePrice <= selectedMaxPrice))
     })
     const visiblePremises = statusTab === "all"
         ? searchedPremises
         : searchedPremises.filter((premise) => premise.status === statusTab)
-    const pageCount = Math.max(1, Math.ceil(visiblePremises.length / APP_SETTINGS.pagination.defaultPageSize))
+    const pageCount = Math.max(1, Math.ceil(visiblePremises.length / PREMISES_PAGE_SIZE))
     const currentPage = Math.min(page, pageCount)
     useEffect(() => setPageInput(String(currentPage)), [currentPage])
     const commitPageInput = () => {
@@ -221,8 +268,8 @@ export function PublicHome({
         setIsEditingPage(false)
     }
     const pagedPremises = visiblePremises.slice(
-        (currentPage - 1) * APP_SETTINGS.pagination.defaultPageSize,
-        currentPage * APP_SETTINGS.pagination.defaultPageSize,
+        (currentPage - 1) * PREMISES_PAGE_SIZE,
+        currentPage * PREMISES_PAGE_SIZE,
     )
 
     const openPremise = (premise: PublicPremise) => {
@@ -238,6 +285,10 @@ export function PublicHome({
         event.preventDefault()
         if (!session) {
             setContactError("Vui lòng đăng nhập tài khoản khách hàng để gửi yêu cầu tư vấn.")
+            return
+        }
+        if (!isVietnamesePhoneNumberValid(contactPhoneNumber)) {
+            setContactError(VIETNAMESE_PHONE_NUMBER_ERROR)
             return
         }
         setContactError(null)
@@ -274,12 +325,12 @@ export function PublicHome({
     }
 
     return (
-        <div className="min-h-screen bg-[#f7f8fa] text-slate-900">
-            <header className="sticky top-0 z-40 border-b border-white/10 bg-[#111b2e]/95 text-white backdrop-blur">
+        <div className="public-home min-h-screen bg-[#f4f8f6] text-slate-900">
+            <header className="sticky top-0 z-40 border-b border-white/10 bg-[#142422]/95 text-white shadow-lg shadow-emerald-950/10 backdrop-blur">
                 <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 lg:px-8">
                     <a href="#top" className="flex items-center gap-3" aria-label="ManagerSpace trang chủ">
                         <span
-                            className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500 text-sm font-bold">M</span>
+                            className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-300 to-sky-400 text-white shadow-lg shadow-teal-900/20"><span className="material-symbols-outlined" aria-hidden="true">apartment</span></span>
                         <span>
               <span className="block text-sm font-semibold tracking-wide">ManagerSpace</span>
               <span className="block text-[11px] text-slate-400">Mặt bằng kinh doanh</span>
@@ -314,26 +365,28 @@ export function PublicHome({
                                 ký
                             </button>
                         </>}
-                        {session?.roleCodes.some((role) => role.trim().toUpperCase() !== "" && role.trim().toUpperCase() !== "CUSTOMER") &&
-                            <button type="button" onClick={onManager}
-                                    className="rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 transition hover:bg-blue-50">ManagerSpace</button>}
+                        {session &&
+                            <button type="button" onClick={onManager} disabled={managerNavigationDisabled}
+                                    className="rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 transition hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50">ManagerSpace</button>}
                         <a href="/manager/" onClick={(event) => {
                             event.preventDefault();
-                            onManager()
+                            if (!managerNavigationDisabled) onManager()
                         }}
-                           className="hidden whitespace-nowrap rounded-xl px-3 py-2.5 text-xs font-medium text-slate-300 transition hover:bg-white/10 hover:text-white sm:inline-flex">Quản
+                           aria-disabled={managerNavigationDisabled}
+                           tabIndex={managerNavigationDisabled ? -1 : undefined}
+                           className={`hidden whitespace-nowrap rounded-xl px-3 py-2.5 text-xs font-medium text-slate-300 transition sm:inline-flex ${managerNavigationDisabled ? "cursor-not-allowed opacity-50" : "hover:bg-white/10 hover:text-white"}`}>Quản
                             lý</a>
                     </div>
                 </div>
             </header>
 
             <main id="top">
-                <section className="relative isolate overflow-hidden bg-[#111b2e] text-white">
+                <section className="relative isolate overflow-hidden bg-[#142422] text-white">
                     <div className="absolute inset-0 -z-10 opacity-35">
                         <img src={heroMedia[0]?.url} alt=""
                              className="h-full w-full object-cover"/>
                         <div
-                            className="absolute inset-0 bg-linear-to-r from-[#111b2e] via-[#111b2e]/90 to-[#111b2e]/35"/>
+                            className="absolute inset-0 bg-linear-to-r from-[#142422] via-[#142422]/90 to-[#142422]/35"/>
                     </div>
                     <div
                         className="mx-auto grid max-w-7xl items-center gap-12 px-5 py-20 md:grid-cols-[1.1fr_0.9fr] md:py-28 lg:px-8">
@@ -422,6 +475,24 @@ export function PublicHome({
 
                     </div>
 
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                        <span className="text-sm font-semibold text-slate-700">Lọc theo trạng thái</span>
+                        <div className="flex w-fit flex-wrap gap-1 rounded-xl bg-slate-100 p-1" role="group"
+                             aria-label="Lọc mặt bằng theo trạng thái">
+                            {PREMISE_STATUS_TABS.map((tab) => {
+                                const count = tab.key === "all" ? searchedPremises.length : searchedPremises.filter((premise) => premise.status === tab.key).length
+                                return <button type="button" key={tab.key} aria-pressed={statusTab === tab.key}
+                                               onClick={() => {
+                                                   setStatusTab(tab.key)
+                                                   setPage(1)
+                                               }}
+                                               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition duration-300 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/20 ${statusTab === tab.key ? "bg-[#111b2e] text-white shadow-sm" : "text-slate-500 hover:bg-white hover:text-slate-900"}`}>
+                                    {tab.label}<span className={`min-w-5 rounded-full px-1 text-center text-[10px] ${statusTab === tab.key ? "bg-white/15 text-white" : "bg-white text-slate-500"}`}>{count}</span>
+                                </button>
+                            })}
+                        </div>
+                    </div>
+
                     <div
                         className="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
                         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
@@ -438,6 +509,69 @@ export function PublicHome({
                                 }} placeholder="Tìm tên hoặc địa chỉ..." aria-label="Tìm mặt bằng theo tên hoặc địa chỉ"
                                        className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-3 text-sm outline-none transition duration-300 placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/10"/>
                             </label>
+                            <label className="sr-only" htmlFor="premise-city-filter">Thành phố</label>
+                            <select id="premise-city-filter" value={cityFilter} onChange={(event) => {
+                                setCityFilter(event.target.value)
+                                setPage(1)
+                            }} disabled={premisesLoading || cities.length === 0}
+                                    className="h-11 min-w-40 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10">
+                                <option value="">Tất cả thành phố</option>
+                                {cities.map((city) => <option key={city} value={city}>{city}</option>)}
+                            </select>
+                            <div ref={priceFilterRef} className="relative">
+                                <button type="button" aria-expanded={isPriceFilterOpen} aria-haspopup="dialog"
+                                        onClick={() => setIsPriceFilterOpen((open) => !open)}
+                                        className={`inline-flex h-11 items-center gap-2 rounded-xl border px-3.5 text-sm font-semibold transition duration-300 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/20 ${priceRange ? "border-blue-200 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50"}`}>
+                                    <span className="material-symbols-outlined text-[20px]" aria-hidden="true">payments</span>
+                                    Giá/tháng
+                                    {priceRange && <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs">{formatPrice(selectedMinPrice)}–{formatPrice(selectedMaxPrice)}</span>}
+                                    <span className="material-symbols-outlined text-base" aria-hidden="true">{isPriceFilterOpen ? "keyboard_arrow_up" : "keyboard_arrow_down"}</span>
+                                </button>
+                                {isPriceFilterOpen && <div role="dialog" aria-label="Lọc theo giá thuê"
+                                                             className="absolute left-0 z-30 mt-2 w-[min(21rem,calc(100vw-2rem))] rounded-2xl border border-slate-200 bg-white p-5 shadow-xl shadow-slate-900/10 ui-switch-enter">
+                                    <div className="flex items-start justify-between gap-3">
+                                        <div><p className="text-sm font-semibold text-slate-900">Khoảng giá thuê mỗi tháng</p><p className="mt-1 text-xs text-slate-500">Kéo hai đầu để chọn khoảng giá.</p></div>
+                                        <button type="button" aria-label="Đóng bộ lọc giá" onClick={() => setIsPriceFilterOpen(false)}
+                                                className="grid size-8 shrink-0 place-items-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700">
+                                            <span className="material-symbols-outlined" aria-hidden="true">close</span>
+                                        </button>
+                                    </div>
+                                    <p className="mt-4 text-sm font-semibold text-blue-700">{premisesLoading ? "Đang tải…" : `${formatPrice(selectedMinPrice)} – ${formatPrice(selectedMaxPrice)}`}</p>
+                                    <div className={`relative mt-2 flex h-11 items-center px-2 ${premisesLoading || allPremises.length === 0 ? "opacity-50" : ""}`}>
+                                        <div className="absolute left-2 right-2 h-1.5 rounded-full bg-slate-200">
+                                            <div className="absolute inset-y-0 rounded-full bg-blue-600" style={{left: `${selectedMinPricePercent}%`, right: `${100 - selectedMaxPricePercent}%`}}/>
+                                        </div>
+                                        <input type="range" min={priceBounds.min} max={priceBounds.max} step={PRICE_STEP}
+                                               value={selectedMinPrice} aria-label="Giá tối thiểu"
+                                               aria-valuetext={`${formatPrice(selectedMinPrice)} mỗi tháng`}
+                                               disabled={premisesLoading || allPremises.length === 0}
+                                               onPointerDown={() => setActivePriceThumb("min")}
+                                               onFocus={() => setActivePriceThumb("min")} onChange={(event) => {
+                                            const value = Math.min(Number(event.target.value), selectedMaxPrice)
+                                            setPriceRange([value, selectedMaxPrice])
+                                            setPage(1)
+                                        }} className="dual-area-range absolute inset-x-0 top-1/2 z-20 w-full -translate-y-1/2"
+                                               style={{zIndex: activePriceThumb === "min" ? 30 : 20}}/>
+                                        <input type="range" min={priceBounds.min} max={priceBounds.max} step={PRICE_STEP}
+                                               value={selectedMaxPrice} aria-label="Giá tối đa"
+                                               aria-valuetext={`${formatPrice(selectedMaxPrice)} mỗi tháng`}
+                                               disabled={premisesLoading || allPremises.length === 0}
+                                               onPointerDown={() => setActivePriceThumb("max")}
+                                               onFocus={() => setActivePriceThumb("max")} onChange={(event) => {
+                                            const value = Math.max(Number(event.target.value), selectedMinPrice)
+                                            setPriceRange([selectedMinPrice, value])
+                                            setPage(1)
+                                        }} className="dual-area-range absolute inset-x-0 top-1/2 z-20 w-full -translate-y-1/2"
+                                               style={{zIndex: activePriceThumb === "max" ? 30 : 20}}/>
+                                    </div>
+                                    <div className="mt-3 flex items-center justify-between">
+                                        <button type="button" onClick={() => {setPriceRange(null); setPage(1)}}
+                                                className="text-xs font-semibold text-slate-500 transition hover:text-slate-900">Đặt lại</button>
+                                        <button type="button" onClick={() => setIsPriceFilterOpen(false)}
+                                                className="rounded-lg bg-[#111b2e] px-3 py-2 text-xs font-semibold text-white transition hover:bg-slate-800">Áp dụng</button>
+                                    </div>
+                                </div>}
+                            </div>
                             <div ref={areaFilterRef} className="relative">
                                 <button type="button" aria-expanded={isAreaFilterOpen} aria-haspopup="dialog"
                                         onClick={() => setIsAreaFilterOpen((open) => !open)}
@@ -511,59 +645,7 @@ export function PublicHome({
                                     </div>
                                 </div>}
                             </div>
-                            <div className="flex w-fit flex-wrap gap-1 rounded-xl bg-slate-100 p-1" role="group"
-                                 aria-label="Lọc mặt bằng theo trạng thái">
-                                {PREMISE_STATUS_TABS.map((tab) => {
-                                    const count = tab.key === "all" ? searchedPremises.length : searchedPremises.filter((premise) => premise.status === tab.key).length
-                                    return <button type="button" key={tab.key} aria-pressed={statusTab === tab.key}
-                                                   onClick={() => {
-                                                       setStatusTab(tab.key);
-                                                       setPage(1)
-                                                   }}
-                                                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition duration-300 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/20 ${statusTab === tab.key ? "bg-[#111b2e] text-white shadow-sm" : "text-slate-500 hover:bg-white hover:text-slate-900"}`}>
-                                        {tab.label}<span
-                                        className={`min-w-5 rounded-full px-1 text-center text-[10px] ${statusTab === tab.key ? "bg-white/15 text-white" : "bg-white text-slate-500"}`}>{count}</span>
-                                    </button>
-                                })}
-                            </div>
                         </div>
-
-                        {pageCount > 1 &&
-                            <nav className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-slate-50 p-1"
-                                 aria-label="Phân trang mặt bằng">
-                                <button type="button" onClick={() => setPage(currentPage - 1)}
-                                        disabled={currentPage === 1} aria-label="Trang trước"
-                                        className="grid size-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 transition duration-300 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35">
-                                    <span className="material-symbols-outlined" aria-hidden="true">chevron_left</span>
-                                </button>
-                                <span className="flex min-w-16 items-center justify-center gap-1 text-sm text-slate-500"
-                                      aria-live="polite">
-                                {isEditingPage ? <input type="number" min={1} max={pageCount} step={1} autoFocus
-                                                        aria-label="Chuyển đến trang" value={pageInput}
-                                                        onChange={(event) => setPageInput(event.target.value)}
-                                                        onBlur={commitPageInput} onKeyDown={(event) => {
-                                        if (event.key === "Enter") commitPageInput();
-                                        if (event.key === "Escape") {
-                                            setPageInput(String(currentPage));
-                                            setIsEditingPage(false)
-                                        }
-                                    }}
-                                                        className="w-12 rounded-lg border border-blue-300 px-1 py-1 text-center font-semibold text-blue-700 outline-none focus:ring-2 focus:ring-blue-200"/> :
-                                    <button type="button"
-                                            aria-label={`Trang hiện tại ${currentPage}, bấm để nhập số trang`}
-                                            onClick={() => {
-                                                setPageInput(String(currentPage));
-                                                setIsEditingPage(true)
-                                            }}
-                                            className="rounded-lg px-2 py-1 font-semibold text-blue-700 transition duration-300 hover:bg-blue-50">{currentPage}</button>}
-                                    <span>/</span>{pageCount}
-                            </span>
-                                <button type="button" onClick={() => setPage(currentPage + 1)}
-                                        disabled={currentPage === pageCount} aria-label="Trang sau"
-                                        className="grid size-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 transition duration-300 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35">
-                                    <span className="material-symbols-outlined" aria-hidden="true">chevron_right</span>
-                                </button>
-                            </nav>}
                     </div>
 
                     {premisesLoading ? (
@@ -579,7 +661,7 @@ export function PublicHome({
                         </div>
                     ) : visiblePremises.length ? (
                         <div key={`${statusTab}-${currentPage}`}
-                             className="ui-switch-enter mt-6 grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+                             className="ui-switch-enter mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                             {pagedPremises.map((premise) => {
                                 const media = premise.media
                                 const canRequestConsultation = premise.status === "available"
@@ -591,7 +673,7 @@ export function PublicHome({
                                         className={`group flex w-full flex-col overflow-hidden rounded-3xl border border-slate-200 ${premiseStatusSurface[premise.status]} text-left shadow-sm transition duration-300 hover:-translate-y-1 hover:border-blue-200 hover:shadow-2xl hover:shadow-slate-900/10 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-500/25`}
                                     >
                                         <div
-                                            className="relative aspect-16/10 w-full shrink-0 overflow-hidden bg-slate-100">
+                                            className="relative aspect-16/9 w-full shrink-0 overflow-hidden bg-slate-100">
                                             {media[0] ? (
                                                 <img
                                                     src={media[0].url}
@@ -610,15 +692,15 @@ export function PublicHome({
                                             {media.length > 1 && <span
                                                 className="absolute bottom-3 right-3 rounded-full bg-slate-950/65 px-2.5 py-1 text-xs text-white">{media.length} ảnh</span>}
                                         </div>
-                                        <div className="flex flex-1 flex-col p-5">
-                                            <div className="min-h-18">
-                                                <h3 className="text-xl font-semibold leading-7 text-slate-950">
+                                        <div className="flex flex-1 flex-col p-4">
+                                            <div className="min-h-16">
+                                                <h3 className="text-lg font-semibold leading-6 text-slate-950">
                                                     Mặt bằng {premise.name}
                                                 </h3>
-                                                <p className="mt-1 min-h-10 text-sm leading-5 text-slate-500">{premise.location}</p>
+                                                <p className="mt-1 min-h-9 text-xs leading-5 text-slate-500">{premise.location}</p>
                                             </div>
                                             <div
-                                                className="mt-5 flex min-h-19 gap-5 border-y border-slate-100 py-4 text-sm">
+                                                className="mt-3 flex min-h-16 gap-4 border-y border-slate-100 py-3 text-sm">
                                                 <div><p className="text-xs text-slate-400">Diện tích</p><p
                                                     className="mt-1 font-semibold text-slate-800">{formatArea(premise.area)}</p><p className="mt-1 text-xs font-semibold text-blue-700">Từ {Number(premise.basePrice).toLocaleString("vi-VN")} ₫/tháng</p>
                                                 </div>
@@ -626,9 +708,9 @@ export function PublicHome({
                                                     className="mt-1 font-semibold text-slate-800">Tầng {premise.floor} ·
                                                     Vị trí {premise.position}</p></div>
                                             </div>
-                                            <p className="mt-4 min-h-12 text-sm leading-6 text-slate-600">{premise.description}</p>
+                                            <p className="mt-3 line-clamp-2 min-h-10 text-xs leading-5 text-slate-600">{premise.description}</p>
                                             <span
-                                                className={`mt-auto flex items-center justify-between rounded-xl px-4 py-3 text-sm font-semibold transition duration-200 ${
+                                                className={`mt-auto flex items-center justify-between rounded-xl px-3.5 py-2.5 text-xs font-semibold transition duration-200 ${
                                                     canRequestConsultation ? "bg-linear-to-r from-blue-600 to-indigo-600 text-white shadow-sm shadow-blue-600/20 group-hover:shadow-md group-hover:shadow-blue-600/25" : "bg-white text-slate-700 ring-1 ring-slate-200 group-hover:bg-slate-50"
                                                 }`}>
                                                 {canRequestConsultation ? "Xem chi tiết và liên hệ" : "Xem chi tiết mặt bằng"}
@@ -648,9 +730,33 @@ export function PublicHome({
                             className="mt-9 rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-sm text-slate-500">Không
                             tìm thấy mặt bằng phù hợp.</div>
                     )}
+                    {pageCount > 1 && <div className="mt-8 flex justify-center">
+                        <nav className="inline-flex items-center gap-2 rounded-xl bg-slate-50 p-1" aria-label="Phân trang mặt bằng">
+                            <button type="button" onClick={() => setPage(currentPage - 1)} disabled={currentPage === 1} aria-label="Trang trước"
+                                    className="grid size-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35">
+                                <span className="material-symbols-outlined" aria-hidden="true">chevron_left</span>
+                            </button>
+                            <span className="flex min-w-16 items-center justify-center gap-1 text-sm text-slate-500" aria-live="polite">
+                                {isEditingPage ? <input type="number" min={1} max={pageCount} step={1} autoFocus aria-label="Chuyển đến trang" value={pageInput}
+                                    onChange={(event) => setPageInput(event.target.value)} onBlur={commitPageInput} onKeyDown={(event) => {
+                                        if (event.key === "Enter") commitPageInput()
+                                        if (event.key === "Escape") { setPageInput(String(currentPage)); setIsEditingPage(false) }
+                                    }} className="w-12 rounded-lg border border-blue-300 px-1 py-1 text-center font-semibold text-blue-700 outline-none focus:ring-2 focus:ring-blue-200"/> :
+                                    <button type="button" aria-label={`Trang hiện tại ${currentPage}, bấm để nhập số trang`}
+                                        onClick={() => { setPageInput(String(currentPage)); setIsEditingPage(true) }}
+                                        className="rounded-lg px-2 py-1 font-semibold text-blue-700 transition hover:bg-blue-50">{currentPage}</button>}
+                                <span>/</span>{pageCount}
+                            </span>
+                            <button type="button" onClick={() => setPage(currentPage + 1)} disabled={currentPage === pageCount} aria-label="Trang sau"
+                                    className="grid size-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-35">
+                                <span className="material-symbols-outlined" aria-hidden="true">chevron_right</span>
+                            </button>
+                        </nav>
+                    </div>}
                     <p className="mt-5 text-xs text-slate-400">Tình trạng và thông tin thuê có thể thay đổi. Vui lòng
                         liên hệ ban quản lý để xác nhận.</p>
                 </section>
+
 
             </main>
 
@@ -691,7 +797,7 @@ export function PublicHome({
                                     <p className="text-xs text-slate-400">Chưa có email liên hệ trong dữ liệu.</p>}
                                 {ownerContact?.contactInfoAddress &&
                                     <a className="group -mx-2 flex items-start gap-3 rounded-xl px-2 py-1.5 text-slate-300 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"
-                                       href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ownerContact.contactInfoAddress)}`}
+                                       href={`https://www.openstreetmap.org/search?query=${encodeURIComponent(ownerContact.contactInfoAddress)}`}
                                        target="_blank" rel="noreferrer"><span
                                         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10"><span
                                         className="material-symbols-outlined"
@@ -751,10 +857,16 @@ export function PublicHome({
                                     placeholder="Tên của bạn"/></label>
                                 <label className="block"><span
                                     className="mb-1.5 block text-xs font-medium text-slate-600">Số điện thoại</span><input
-                                    required type="tel" value={contactPhoneNumber}
+                                    required type="tel" inputMode="numeric" maxLength={10}
+                                    pattern={VIETNAMESE_PHONE_NUMBER_PATTERN}
+                                    title="Nhập số điện thoại Việt Nam hợp lệ gồm 10 chữ số, ví dụ 0912345678."
+                                    value={contactPhoneNumber}
                                     onChange={(event) => setContactPhoneNumber(event.target.value)}
                                     className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm text-slate-900 outline-none placeholder:text-slate-400 transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
-                                    placeholder="09xx xxx xxx"/></label>
+                                    placeholder="0912345678"/>
+                                    {contactPhoneNumber && !isVietnamesePhoneNumberValid(contactPhoneNumber) &&
+                                        <span className="mt-1 block text-xs text-rose-600">{VIETNAMESE_PHONE_NUMBER_ERROR}</span>}
+                                </label>
                                 <label className="block sm:col-span-2"><span
                                     className="mb-1.5 block text-xs font-medium text-slate-600">Mặt bằng quan tâm</span><select
                                     value={contactPremiseId}
@@ -788,9 +900,11 @@ export function PublicHome({
                         <span>© {new Date().getFullYear()} ManagerSpace · Thông tin mặt bằng</span>
                         <a href="/manager/" onClick={(event) => {
                             event.preventDefault();
-                            onManager()
+                            if (!managerNavigationDisabled) onManager()
                         }}
-                           className="inline-flex items-center gap-2 font-medium text-slate-300 transition hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300"><span>Dành cho ban quản lý</span><span
+                           aria-disabled={managerNavigationDisabled}
+                           tabIndex={managerNavigationDisabled ? -1 : undefined}
+                           className={`inline-flex items-center gap-2 font-medium text-slate-300 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 ${managerNavigationDisabled ? "cursor-not-allowed opacity-50" : "hover:text-white"}`}><span>Dành cho ban quản lý</span><span
                             className="material-symbols-outlined text-base" aria-hidden="true">arrow_forward</span></a>
                     </div>
                 </div>
@@ -802,10 +916,9 @@ export function PublicHome({
                     onClose={closePremise}
                     isClosing={isPremiseClosing}
                     wide
-                    compact
                     panelClassName={premiseStatusSurface[selectedPremise.status]}
                 >
-                    <div className="grid gap-5 lg:grid-cols-2">
+                    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(17rem,0.9fr)]">
                         <div className="min-w-0">
                             <div className="relative overflow-hidden rounded-xl bg-slate-900">
                                 <div className="absolute left-3 top-3 z-10">
@@ -932,6 +1045,7 @@ export function PublicHome({
                                 </div>
                             )}
                         </div>
+                        <PremiseLocationMap location={selectedPremise.location} name={selectedPremise.name}/>
                         {selectedPremise.status === "available" ?
                             <div className="rounded-xl border border-emerald-200 bg-emerald-100/70 p-4 lg:col-span-2">
                                 <p className="text-sm leading-6 text-slate-700">Mặt bằng đang còn trống và có thể tiếp

@@ -29,6 +29,7 @@ public class ModuleProxyService {
     private final String contractUrl;
     private final String premiseUrl;
     private final String ticketUrl;
+    private final String paymentUrl;
     private final String internalKey;
 
     public ModuleProxyService(ObjectMapper mapper,
@@ -36,6 +37,7 @@ public class ModuleProxyService {
             @Value("${gateway.modules.contract}") String contractUrl,
             @Value("${gateway.modules.premise}") String premiseUrl,
             @Value("${gateway.modules.ticket-notification}") String ticketUrl,
+            @Value("${gateway.modules.payment}") String paymentUrl,
             @Value("${gateway.internal-api-key:}") String internalKey,
             @Value("${gateway.request-timeout-seconds:60}") int timeoutSeconds) {
         this.mapper = mapper;
@@ -43,6 +45,7 @@ public class ModuleProxyService {
         this.contractUrl = contractUrl;
         this.premiseUrl = premiseUrl;
         this.ticketUrl = ticketUrl;
+        this.paymentUrl = paymentUrl;
         this.internalKey = internalKey;
         var factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(timeoutSeconds));
@@ -100,10 +103,12 @@ public class ModuleProxyService {
             String name = names.nextElement();
             if (!HOP_HEADERS.contains(name.toLowerCase(Locale.ROOT))
                     && !name.equalsIgnoreCase("X-Authenticated-Account-Id")
-                    && !name.equalsIgnoreCase("X-Internal-Gateway-Key")) {
+                    && !name.equalsIgnoreCase("X-Internal-Gateway-Key")
+                    && !name.equalsIgnoreCase("X-Internal-Api-Key")) {
                 Collections.list(incoming.getHeaders(name)).forEach(value -> headers.add(name, value));
             }
         }
+        headers.set("X-Forwarded-For", incoming.getRemoteAddr());
         Object accountId = incoming.getAttribute("gateway.accountId");
         if (accountId != null) {
             headers.set("X-Authenticated-Account-Id", accountId.toString());
@@ -154,6 +159,7 @@ public class ModuleProxyService {
                 premiseUrl;
             case "ticket", "ticketmedia", "ticket-medias", "notification", "notifications", "notificationrecipient", "notification-recipients" ->
                 ticketUrl;
+            case "payment" -> paymentUrl;
             default ->
                 null;
         };
@@ -182,6 +188,11 @@ public class ModuleProxyService {
             return true;
         }
         if (method.equalsIgnoreCase("POST") && normalized.equals("/api/contact/consultation")) {
+            return true;
+        }
+        if (method.equalsIgnoreCase("GET") && (normalized.equals("/api/payment/ipn")
+                || normalized.equals("/api/payment/return")
+                || normalized.equals("/api/invoice/payment-result"))) {
             return true;
         }
         return method.equalsIgnoreCase("GET") && (normalized.equals("/api/contact")

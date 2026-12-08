@@ -28,6 +28,7 @@ public final class BackendApplication {
     static {
         SERVICES.put("identity", List.of(new PortBinding(7048, "https"), new PortBinding(5143, "http")));
         SERVICES.put("premise", List.of(new PortBinding(7081, "https"), new PortBinding(5038, "http")));
+        SERVICES.put("payment", List.of(new PortBinding(5144, "http")));
         SERVICES.put("contract", List.of(new PortBinding(7255, "https"), new PortBinding(5218, "http")));
         SERVICES.put("ticketandnotification", List.of(new PortBinding(7092, "https"), new PortBinding(5000, "http")));
         SERVICES.put("gateway", List.of(new PortBinding(7002, "https"), new PortBinding(5116, "http")));
@@ -125,7 +126,7 @@ public final class BackendApplication {
 
     private static void buildServiceJars(Path root) throws IOException, InterruptedException {
         List<String> args = List.of(
-                "-pl", "gateway,identity,premise,contract,ticketandnotification", "-am", "clean", "package",
+                "-pl", "gateway,identity,premise,contract,ticketandnotification,payment", "-am", "clean", "package",
                 "-DskipTests", "-Dmaven.test.skip=true", "-Dmaven.compiler.fork=true");
         List<String> command = new ArrayList<>();
         if (isWindows()) {
@@ -168,14 +169,18 @@ public final class BackendApplication {
             if (name.equals("identity") || name.equals("gateway") || name.equals("contract") || name.equals("ticketandnotification")) {
                 env.put("INTERNAL_GATEWAY_API_KEY", internalKey);
             }
-            if (name.equals("premise") || name.equals("contract")) env.put("INTERNAL_API_KEY", internalKey);
+            if (name.equals("premise") || name.equals("contract") || name.equals("payment")) env.put("INTERNAL_API_KEY", internalKey);
             if (name.equals("premise")) env.put("PREMISE_HTTP_PORT", "5038");
-            if (name.equals("contract")) env.put("PREMISE_BASE_URL", "http://localhost:5038");
+            if (name.equals("contract")) {
+                env.put("PREMISE_BASE_URL", "http://localhost:5038");
+                env.put("PAYMENT_BASE_URL", "http://localhost:5144");
+            }
             if (name.equals("gateway")) {
                 env.put("MODULE_IDENTITY_URL", "http://localhost:5143");
                 env.put("MODULE_CONTRACT_URL", "http://localhost:5218");
                 env.put("MODULE_PREMISE_URL", "http://localhost:5038");
                 env.put("MODULE_TICKET_NOTIFICATION_URL", "http://localhost:5000");
+                env.put("MODULE_PAYMENT_URL", "http://localhost:5144");
             }
             Process process = builder.start();
             CHILDREN.put(name, process);

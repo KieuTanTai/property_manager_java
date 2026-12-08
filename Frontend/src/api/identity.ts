@@ -1,6 +1,8 @@
 import type {
     AccountModel,
     AccountProfileOption,
+    ApiAccount,
+    ApiProfile,
     CursorPage,
     PermissionModel,
     RecordAuthResponse,
@@ -10,53 +12,6 @@ import type {
 } from "@/types/identity"
 import {createApiHeaders} from "@/api/authHeaders"
 import {apiErrorMessage, networkErrorMessage} from "@/api/apiError"
-
-export type {
-    AccountModel,
-    CursorPage,
-    PermissionModel,
-    RecordAuthResponse,
-    RecordLoginResponse,
-    RoleModel,
-    UserProfileModel,
-} from "@/types/identity"
-
-type ApiProfile = {
-    identityCode?: string
-    accountId?: string
-    firstName?: string | null
-    lastName?: string | null
-    dateOfBirth?: string | null
-    gender?: UserProfileModel["userProfileGender"]
-    phoneNumber?: string | null
-    address?: string | null
-    avatarUrl?: string | null
-    userProfileId?: string
-    userProfileAccountId?: string
-    userProfileFirstName?: string | null
-    userProfileLastName?: string | null
-    userProfileDateOfBirth?: string | null
-    userProfileGender?: UserProfileModel["userProfileGender"]
-    userProfilePhoneNumber?: string | null
-    userProfileAddress?: string | null
-    userProfileAvatarUrl?: string | null
-}
-type ApiAccount = {
-    accountId: string
-    email?: string
-    accountEmail?: string
-    isActive?: boolean
-    accountIsActive?: boolean
-    roleCodes?: string[]
-    rolePermissionCodes?: string[]
-    additionalPermissionCodes?: string[]
-    permissionCodes?: string[]
-    accountCreatedAt?: string
-    accountUpdatedAt?: string
-    userProfile?: ApiProfile | null
-    roles?: AccountModel["roles"]
-    additionalPermissions?: AccountModel["additionalPermissions"]
-}
 
 // All frontend API traffic enters through the Gateway.
 const apiBase = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "")
@@ -95,22 +50,43 @@ export const identityApi = {
         try {
             const page = await request<CursorPage<ApiAccount>>(accountPagePath(cursor, pageSize, status))
             return {
-                ...page, items: page.items.map((account) => ({
-                    accountId: account.accountId,
-                    accountEmail: account.accountEmail ?? account.email ?? "",
-                    accountIsActive: account.accountIsActive ?? account.isActive ?? false,
-                    accountCreatedAt: account.accountCreatedAt ?? "",
-                    accountUpdatedAt: account.accountUpdatedAt ?? "",
-                    accountGoogleId: null,
-                    roles: account.roles ?? [],
-                    additionalPermissions: account.additionalPermissions ?? [],
-                    userProfile: account.userProfile ? toProfileModel(account.userProfile) : null,
-                    roleCodes: account.roleCodes ?? account.roles?.map((role) => role.roleCode) ?? [],
-                    permissionCodes: account.permissionCodes
+                ...page, items: page.items.map((account) => {
+                    const roleCodes = account.roleCodes ?? account.roles?.map((role) => role.roleCode) ?? []
+                    const permissionCodes = account.permissionCodes
                         ?? account.additionalPermissionCodes
                         ?? account.additionalPermissions?.map((permission) => permission.permissionCode)
-                        ?? [],
-                }))
+                        ?? []
+                    return {
+                        accountId: account.accountId,
+                        accountEmail: account.accountEmail ?? account.email ?? "",
+                        accountIsActive: account.accountIsActive ?? account.isActive ?? false,
+                        accountCreatedAt: account.accountCreatedAt ?? "",
+                        accountUpdatedAt: account.accountUpdatedAt ?? "",
+                        accountGoogleId: account.accountGoogleId ?? null,
+                        roles: account.roles ?? roleCodes.map((roleCode) => ({
+                            roleId: roleCode,
+                            roleCode,
+                            roleName: roleCode,
+                            roleDescription: null,
+                            roleIsActive: true,
+                            roleCreatedAt: null,
+                            roleUpdatedAt: null,
+                            permissions: [],
+                        })),
+                        additionalPermissions: account.additionalPermissions ?? permissionCodes.map((permissionCode) => ({
+                            permissionId: permissionCode,
+                            permissionCode,
+                            permissionName: permissionCode,
+                            permissionDescription: null,
+                            permissionIsActive: true,
+                            permissionCreatedAt: null,
+                            permissionUpdatedAt: null,
+                        })),
+                        userProfile: account.userProfile ? toProfileModel(account.userProfile) : null,
+                        roleCodes,
+                        permissionCodes,
+                    }
+                })
             }
         } catch (error) {
             // ASP.NET reports an empty page as 404.
@@ -232,15 +208,14 @@ export const identityApi = {
             method: "PUT", body: JSON.stringify({ids: permissionIds}),
         })
     },
-    updateRolePermissions(role: RoleModel, permissionIds: string[]) {
-        return request<number>(`/authorization/roles/${encodeURIComponent(role.roleId)}`, {
-            method: "PUT",
-            body: JSON.stringify({
-                name: role.roleName,
-                description: role.roleDescription,
-                isActive: role.roleIsActive,
-                permissionIds
-            }),
+    updateRolePermissions(roleId: string, role: {
+        name: string;
+        description: string | null;
+        isActive: boolean;
+        permissionIds: string[];
+    }) {
+        return request<number>(`/authorization/roles/${encodeURIComponent(roleId)}`, {
+            method: "PUT", body: JSON.stringify(role),
         })
     },
     activateAccountByEmail(email: string) {

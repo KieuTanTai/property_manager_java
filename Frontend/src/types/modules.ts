@@ -1,13 +1,13 @@
 export type {
     PremiseMedia, Location, BusinessType, WhitelistProduct
-} from "../components/premises/types"
+} from "./premise"
 
 import type {ContractStatus} from "./contracts"
 
 export type {ContractStatus} from "./contracts"
 export type InvoiceStatus = "unpaid" | "paid" | "overdue"
 export type TicketType = "review" | "complaint" | "violation" | "feedback"
-export type PremiseStatus = "reserved" | "pending" | "rented" | "available" | "maintenance" | "deleted"
+export type PremiseStatus = "reserved" | "pending" | "rented" | "available" | "maintenance"
 
 export interface Contract {
     id: string
@@ -41,6 +41,7 @@ export interface Violation {
     date: string
     dueDate: string
     resolved: boolean
+    deleted: boolean
 }
 
 export interface Ticket {

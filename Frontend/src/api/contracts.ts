@@ -17,10 +17,7 @@ import {apiErrorMessage, networkErrorMessage} from "@/api/apiError"
 
 const base = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "")
 const baseReqPageItemsLoaded = String(APP_SETTINGS.pagination.defaultPageLoaded * APP_SETTINGS.pagination.defaultPageSize)
-const maxPageLoaded = String(Math.min(
-    APP_SETTINGS.pagination.maxPageLoaded * APP_SETTINGS.pagination.defaultPageSize,
-    100,
-))
+const maxPageLoaded = String(APP_SETTINGS.pagination.maxPageLoaded * APP_SETTINGS.pagination.defaultPageSize);
 
 async function request<T>(path: string, init?: RequestInit, includeAccessToken = true): Promise<T> {
     let response: Response
@@ -59,12 +56,13 @@ async function request<T>(path: string, init?: RequestInit, includeAccessToken =
 }
 
 export const contractApi = {
-    contracts(cursor: string | null, signal?: AbortSignal) {
+    contracts(cursor: string | null, signal?: AbortSignal, includeRegulations = false) {
         const query = new URLSearchParams({
             pageSize: baseReqPageItemsLoaded,
             isGetViolations: "true",
             isGetInvoices: "true"
         })
+        if (includeRegulations) query.set("isGetRegulations", "true")
         if (cursor) query.set("cursor", cursor)
         return request<CursorPage<ContractModel>>(`/Contract?${query}`, {signal})
     },
@@ -95,7 +93,6 @@ export const contractApi = {
         violationContent: string;
         violationPenaltyAmount: number;
         violationDate: string;
-        violationDueDate: string
     }) {
         return request<ContractViolationModel>("/Violation", {method: "POST", body: JSON.stringify(body)})
     },
@@ -104,8 +101,6 @@ export const contractApi = {
         violationContent: string;
         violationPenaltyAmount: number;
         violationDate: string;
-        violationDueDate: string;
-        violationIsResolved: boolean
     }) {
         return request<ContractViolationModel>(`/Violation/${id}`, {method: "PUT", body: JSON.stringify(body)})
     },
@@ -144,8 +139,6 @@ export const contractApi = {
     createInvoice(body: {
         invoiceId: string
         contractId: string
-        paymentDate: string
-        dueDate: string
         totalAmount: number
         status: MonthlyInvoiceModel["invoiceStatus"]
         details: Array<{
@@ -160,8 +153,6 @@ export const contractApi = {
     },
     updateInvoice(invoiceId: string, body: {
         contractId: string
-        paymentDate: string
-        dueDate: string
         totalAmount: number
         status: MonthlyInvoiceModel["invoiceStatus"]
         details?: Array<{
@@ -178,13 +169,25 @@ export const contractApi = {
             body: JSON.stringify(body),
         })
     },
+    createOnlinePayment(invoiceId: string) {
+        return request<{ invoiceId: string; paymentUrl: string }>(
+            `/invoice/online-payment/${encodeURIComponent(invoiceId)}/create`,
+            {method: "POST"},
+        )
+    },
+    onlinePaymentStatus(transactionReference: string, signal?: AbortSignal) {
+        return request<{ completed: boolean; failed?: boolean }>(
+            `/invoice/online-payment/status/${encodeURIComponent(transactionReference)}`,
+            {signal},
+        )
+    },
     receipts(signal?: AbortSignal) {
         return request<ReceiptModel[]>("/Receipt", {signal})
     },
     createReceipt(body: {
         invoiceId: string
         createdByAccountId: string
-        paymentMethod: "VnPay" | "Bank" | "Cash"
+        paymentMethod: ReceiptModel["receiptPaymentMethod"]
         amount: number
         paymentDate: string
         transactionReference: string | null
@@ -195,9 +198,7 @@ export const contractApi = {
         return request<ReceiptModel>("/Receipt", {method: "POST", body: JSON.stringify(body)})
     },
     updateReceipt(receiptId: string, invoiceId: string, body: {
-        paymentDate: string
-        amount: number
-        transactionInfo: string | null
+        paymentMethod: ReceiptModel["receiptPaymentMethod"]
     }) {
         return request<ReceiptModel>(
             `/Receipt/${encodeURIComponent(receiptId)}/invoice/${encodeURIComponent(invoiceId)}`,

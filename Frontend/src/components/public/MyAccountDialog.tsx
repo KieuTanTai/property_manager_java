@@ -1,9 +1,10 @@
-import {type FormEvent, useEffect, useState} from "react"
+import {type SubmitEvent, useEffect, useState} from "react"
 import {compressImageToDataUrl} from "@/utils/compressImage"
 import {usePopupTransition} from "../modules/shared"
 import {identityApi} from "@/api/identity"
 import type {UserSession} from "@/types/session"
 import type {UserProfileModel} from "@/types/identity"
+import {isVietnamesePhoneNumberValid, VIETNAMESE_PHONE_NUMBER_ERROR, VIETNAMESE_PHONE_NUMBER_PATTERN} from "@/utils/phoneValidation"
 
 export function MyAccountDialog({session, onClose, onPasswordChanged, onAvatarChanged}: {
     session: UserSession;
@@ -69,9 +70,13 @@ export function MyAccountDialog({session, onClose, onPasswordChanged, onAvatarCh
         setAvatarFile(null)
         setEditing(true)
     }
-    const saveProfile = async (event: FormEvent) => {
+    const saveProfile = async (event: SubmitEvent<HTMLFormElement>) => {
         event.preventDefault()
         if (!profile) return
+        if (draft.phone.trim() && !isVietnamesePhoneNumberValid(draft.phone)) {
+            setError(VIETNAMESE_PHONE_NUMBER_ERROR)
+            return
+        }
         setSaving(true);
         setError("");
         setNotice("")
@@ -96,7 +101,7 @@ export function MyAccountDialog({session, onClose, onPasswordChanged, onAvatarCh
             setSaving(false)
         }
     }
-    const createProfile = async (event: FormEvent) => {
+    const createProfile = async (event: SubmitEvent<HTMLFormElement>) => {
         event.preventDefault();
         setSaving(true);
         setError("")
@@ -112,7 +117,7 @@ export function MyAccountDialog({session, onClose, onPasswordChanged, onAvatarCh
             setSaving(false)
         }
     }
-    const changePassword = async (event: FormEvent) => {
+    const changePassword = async (event: SubmitEvent<HTMLFormElement>) => {
         event.preventDefault();
         setError("");
         setNotice("")
@@ -150,7 +155,7 @@ export function MyAccountDialog({session, onClose, onPasswordChanged, onAvatarCh
                 <div><h2 id="my-account-title" className="text-xl font-semibold text-slate-900">Tài khoản của tôi</h2><p
                     className="mt-1 text-sm text-slate-500">{session.email}</p></div>
                 <button type="button" onClick={close} aria-label="Đóng"
-                        className="grid h-9 w-9 place-items-center rounded-full text-xl hover:bg-slate-100">×
+                        className="grid h-9 w-9 place-items-center rounded-full hover:bg-slate-100"><span className="material-symbols-outlined" aria-hidden="true">close</span>
                 </button>
             </header>
             {error &&
@@ -183,12 +188,14 @@ export function MyAccountDialog({session, onClose, onPasswordChanged, onAvatarCh
                                     ...draft,
                                     first: e.target.value
                                 })} className="mt-1 w-full rounded-lg border p-2 text-sm"/></label><label
-                                    className="text-xs">Điện thoại<input value={draft.phone} maxLength={10}
+                                    className="text-xs">Điện thoại<input type="tel" inputMode="numeric" pattern={VIETNAMESE_PHONE_NUMBER_PATTERN} value={draft.phone} maxLength={10}
                                                                          onChange={e => setDraft({
                                                                              ...draft,
                                                                              phone: e.target.value
                                                                          })}
-                                                                         className="mt-1 w-full rounded-lg border p-2 text-sm"/></label><label
+                                                                         className="mt-1 w-full rounded-lg border p-2 text-sm"/>
+                                    {draft.phone && !isVietnamesePhoneNumberValid(draft.phone) && <span className="mt-1 block text-xs text-rose-600">{VIETNAMESE_PHONE_NUMBER_ERROR}</span>}
+                                </label><label
                                     className="text-xs">Giới tính<select value={draft.gender} onChange={e => setDraft({
                                     ...draft,
                                     gender: e.target.value as typeof draft.gender

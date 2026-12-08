@@ -2,31 +2,19 @@ import {useEffect, useState} from "react"
 import {contractApi} from "@/api/contracts"
 import type {ContractModel, ContractViolationModel, MonthlyInvoiceModel} from "@/types/contracts"
 import {recordStatuses, statuses as contractStatuses} from "@/types/contracts"
-import {BaseTable, ContractStatusBadge, formatProfileFullName, InvoiceStatusBadge, ModulePageHeader, PremiseStatusBadge} from "./shared"
-import {fmt} from "../../scripts/format"
+import {BaseTable, ContractStatusBadge, InvoiceStatusBadge, ModulePageHeader, PremiseStatusBadge} from "./shared"
+import {formatProfileFullName} from "@/scripts/identity"
+import {formatCompactNumber, formatDate, fmt} from "@/scripts/format"
 import {identityApi} from "@/api/identity"
 import type {AccountModel} from "@/types/identity"
 import type {AccountProfileOption} from "@/types/identity"
 import type {Contract, Invoice, Violation} from "@/types/modules"
 import {premiseApi} from "@/api/premise"
-import type {LocationModel, PremiseModel, PremiseStatus} from "../premises/types"
+import type {LocationModel, PremiseModel, PremiseStatus} from "@/types/premise"
+import {loadCursorPages} from "@/utils/pagination"
+import type {DistributionListProps, KpiCardProps, SectionHeadingProps} from "@/types/componentProps"
 
 // ─── Statistics Module ────────────────────────────────────────────────────────
-
-const ACCOUNT_ROLE_LABELS: Record<string, string> = {
-    CUSTOMER: "Khách hàng",
-    EMPLOYEE: "Nhân viên",
-    INSPECTOR: "Thanh tra",
-    MANAGER: "Quản lý",
-    ADMIN: "Quản trị viên",
-}
-
-const fmtM = (n: number) =>
-    n >= 1000000
-        ? `${(n / 1000000).toFixed(1)}tr`
-        : n >= 1000
-            ? `${(n / 1000).toFixed(0)}k`
-            : String(n)
 
 function KPICard({
                      label,
@@ -34,13 +22,7 @@ function KPICard({
                      sub,
                      trend,
                      color,
-                 }: {
-    label: string
-    value: string
-    sub?: string
-    trend?: { val: string; up: boolean }
-    color: string
-}) {
+                 }: KpiCardProps) {
     return (
         <div
             className="bg-white rounded-2xl border border-gray-100 p-5 flex flex-col gap-3 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
@@ -72,7 +54,7 @@ function KPICard({
     )
 }
 
-function SectionHeading({title, sub}: { title: string; sub?: string }) {
+function SectionHeading({title, sub}: SectionHeadingProps) {
     return (
         <div className="flex items-end justify-between mb-5">
             <div>
@@ -91,9 +73,7 @@ function SectionHeading({title, sub}: { title: string; sub?: string }) {
 
 function DistributionList({
                               items,
-                          }: {
-    items: { name: string; value: number; color: string }[]
-}) {
+                          }: DistributionListProps) {
     const total = items.reduce((sum, item) => sum + item.value, 0)
     return (
         <div className="divide-y divide-gray-100">
@@ -133,8 +113,6 @@ function toPremiseStatus(status: PremiseModel["premiseStatus"]): PremiseStatus {
             return "pending"
         case "Maintenance":
             return "maintenance"
-        case "Deleted":
-            return "deleted"
         default:
             throw new Error(`Trạng thái mặt bằng không được hỗ trợ: ${status}`)
     }
@@ -173,22 +151,10 @@ export function StatisticsModule() {
         const controller = new AbortController()
         setAnalyticsLoading(true)
         setAnalyticsError(null)
-        const loadPages = async <T, >(loadPage: (cursor: string | null, signal: AbortSignal) => Promise<{
-            items: T[]; nextCursor: string | null; isHasMore: boolean
-        }>) => {
-            const items: T[] = []
-            let cursor: string | null = null
-            do {
-                const page = await loadPage(cursor, controller.signal)
-                items.push(...page.items)
-                cursor = page.isHasMore ? page.nextCursor : null
-            } while (cursor && !controller.signal.aborted)
-            return items
-        }
         void Promise.all([
-            loadPages((cursor, signal) => contractApi.contracts(cursor, signal)),
-            loadPages((cursor, signal) => contractApi.invoices(cursor, signal)),
-            loadPages((cursor, signal) => contractApi.violations(cursor, undefined, signal)),
+            loadCursorPages((cursor, signal) => contractApi.contracts(cursor, signal), controller.signal),
+            loadCursorPages((cursor, signal) => contractApi.invoices(cursor, signal), controller.signal),
+            loadCursorPages((cursor, signal) => contractApi.violations(cursor, undefined, signal), controller.signal),
             premiseApi.getPremise(controller.signal),
         ]).then(([contractItems, invoiceItems, violationItems, premiseItems]) => {
             if (controller.signal.aborted) return
@@ -424,37 +390,23 @@ export function StatisticsModule() {
 
     const totalAccounts = accounts.length
     const activeAccounts = accounts.filter((account) => account.accountIsActive).length
-    const accountRoleCodes = (account: AccountModel) => {
-        const roleCodes = account.roleCodes.length
-            ? account.roleCodes
-            : account.roles.map((role) => role.roleCode)
-        return [...new Set(roleCodes.map((code) => code.trim()).filter(Boolean))]
-    }
-    const accountRoleName = (account: AccountModel, roleCode: string) =>
-        account.roles.find((role) => role.roleCode.toLowerCase() === roleCode.toLowerCase())?.roleName
-        || ACCOUNT_ROLE_LABELS[roleCode.toUpperCase()]
-        || roleCode
     const accountHasRole = (account: AccountModel, roleCode: string) =>
-        accountRoleCodes(account).some((code) => code.toLowerCase() === roleCode.toLowerCase())
+        account.roles.some((role) => role.roleCode.toLowerCase() === roleCode.toLowerCase())
     const tenantAccounts = accounts.filter((account) => accountHasRole(account, "Customer")).length
     const internalRoleCodes = new Set(["inspector", "manager", "admin"])
     const isInternalHighLevelAccount = (account: AccountModel) =>
-        accountRoleCodes(account).some((code) => internalRoleCodes.has(code.toLowerCase()))
+        account.roles.some((role) => internalRoleCodes.has(role.roleCode.toLowerCase()))
     const operationalAccounts = accounts.filter(isInternalHighLevelAccount).length
     const roleCounts = new Map<string, { name: string; value: number }>()
     for (const account of accounts) {
-        const roleCodes = accountRoleCodes(account)
-        if (roleCodes.length === 0) {
+        if (account.roles.length === 0) {
             const current = roleCounts.get("UNASSIGNED")
             roleCounts.set("UNASSIGNED", {name: "Chưa gán vai trò", value: (current?.value ?? 0) + 1})
             continue
         }
-        for (const roleCode of roleCodes) {
-            const current = roleCounts.get(roleCode.toUpperCase())
-            roleCounts.set(roleCode.toUpperCase(), {
-                name: accountRoleName(account, roleCode),
-                value: (current?.value ?? 0) + 1
-            })
+        for (const role of account.roles) {
+            const current = roleCounts.get(role.roleCode)
+            roleCounts.set(role.roleCode, {name: role.roleName || role.roleCode, value: (current?.value ?? 0) + 1})
         }
     }
     const roleColors = ["bg-violet-500", "bg-blue-500", "bg-emerald-500", "bg-amber-500", "bg-rose-500", "bg-cyan-500"]
@@ -478,25 +430,23 @@ export function StatisticsModule() {
     })
     const normalizedAccountSearch = accountSearch.trim().toLocaleLowerCase("vi")
     const filteredAccounts = accounts.filter((account) => {
-        const fullName = [account.userProfile?.userProfileFirstName, account.userProfile?.userProfileLastName]
-            .filter(Boolean).join(" ")
-        const roles = accountRoleCodes(account).map((roleCode) =>
-            `${accountRoleName(account, roleCode)} ${roleCode}`).join(" ")
+        const fullName = formatProfileFullName(account.userProfile)
+        const roles = account.roles.map((role) => `${role.roleName} ${role.roleCode}`).join(" ")
         return !normalizedAccountSearch ||
             `${fullName} ${account.accountEmail} ${roles}`.toLocaleLowerCase("vi").includes(normalizedAccountSearch)
     })
     const allInternalAccounts = accounts.filter(isInternalHighLevelAccount)
     const internalAccounts = filteredAccounts.filter(isInternalHighLevelAccount)
     const internalRoleOptions = [...new Map(allInternalAccounts.flatMap((account) =>
-        accountRoleCodes(account)
-            .filter((roleCode) => internalRoleCodes.has(roleCode.toLowerCase()))
-            .map((roleCode) => [roleCode, accountRoleName(account, roleCode)] as const),
+        account.roles
+            .filter((role) => internalRoleCodes.has(role.roleCode.toLowerCase()))
+            .map((role) => [role.roleCode, role.roleName || role.roleCode] as const),
     ))]
     const filteredInternalAccounts = internalAccounts.filter((account) =>
         (accountStatusFilter === "all" ||
             account.accountIsActive === (accountStatusFilter === "active")) &&
         (accountRoleFilter === "all" ||
-            accountRoleCodes(account).some((roleCode) => roleCode.toLowerCase() === accountRoleFilter.toLowerCase())),
+            account.roles.some((role) => role.roleCode === accountRoleFilter)),
     )
     const filteredInvoices = invoiceFilter === "all"
         ? INVOICES
@@ -524,7 +474,6 @@ export function StatisticsModule() {
         {name: "Đặt cọc", value: premiseStatusCounts.reserved, color: "bg-amber-500"},
         {name: "Chờ ký", value: premiseStatusCounts.pending, color: "bg-violet-500"},
         {name: "Bảo trì", value: premiseStatusCounts.maintenance, color: "bg-red-500"},
-        {name: "Đã xóa", value: premiseStatusCounts.deleted, color: "bg-gray-400"},
     ]
     const premisesByLocation = [...premises.reduce((groups, premise) => {
         const address = locations.find((location) => location.locationId === premise.premiseLocationId)
@@ -580,14 +529,14 @@ export function StatisticsModule() {
                     <div className="grid grid-cols-4 gap-4">
                         <KPICard
                             label="Doanh thu năm"
-                            value={fmtM(totalRevenue)}
+                            value={formatCompactNumber(totalRevenue)}
                             sub="Từ hóa đơn đã thanh toán"
                             color="bg-blue-500"
                         />
                         <KPICard
                             label="Số hóa đơn"
                             value={String(invoiceModels.length)}
-                            sub="Dữ liệu từ hệ thống"
+                            sub="Dữ liệu từ Contract API"
                             color="bg-emerald-500"
                         />
                         <KPICard
@@ -628,7 +577,7 @@ export function StatisticsModule() {
                       {row.month}
                     </span>
                                         <span className="text-xs font-mono font-semibold text-blue-600 text-right">
-                      {fmtM(row.doanhThu)}
+                      {formatCompactNumber(row.doanhThu)}
                     </span>
                                         <span className="text-xs font-mono text-gray-500 text-right">
                       {row.soHoaDon}
@@ -727,7 +676,7 @@ export function StatisticsModule() {
             {/* ── Accounts ── */}
             {activeTab === "accounts" && (
                 <div className="space-y-6">
-                    <p className="text-xs text-gray-500">Số liệu tài khoản được tải trực tiếp từ hệ thống.</p>
+                    <p className="text-xs text-gray-500">Số liệu tài khoản được tải trực tiếp từ Identity API.</p>
                     {accountsError && (
                         <div role="alert"
                              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -860,6 +809,7 @@ export function StatisticsModule() {
                             isHaveStt={false}
                             paginationResetKey={`${accountSearch}:${accountStatusFilter}:${accountRoleFilter}`}
                             loading={accountsLoading}
+                            searchable={false}
                             emptyMessage={accountsError
                                 ? "Không thể tải dữ liệu tài khoản."
                                 : accounts.length
@@ -889,10 +839,10 @@ export function StatisticsModule() {
                                     key: "roles",
                                     header: "Vai trò",
                                     render: (account) => <div className="flex flex-wrap gap-1">
-                                        {accountRoleCodes(account).map((roleCode) => (
-                                            <span key={roleCode}
+                                        {account.roles.map((role) => (
+                                            <span key={role.roleId}
                                                   className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
-                                                {accountRoleName(account, roleCode)}
+                                                {role.roleName || role.roleCode}
                                             </span>
                                         ))}
                                     </div>,
@@ -905,7 +855,7 @@ export function StatisticsModule() {
                                         const createdAt = new Date(account.accountCreatedAt)
                                         return Number.isNaN(createdAt.getTime())
                                             ? "—"
-                                            : createdAt.toLocaleDateString("vi-VN")
+                                            : formatDate(createdAt)
                                     },
                                 },
                                 {
@@ -1134,7 +1084,7 @@ export function StatisticsModule() {
                         />
                         <KPICard
                             label="Tổng giá trị"
-                            value={fmtM(CONTRACTS.reduce((s, c) => s + c.rentalPrice, 0))}
+                            value={formatCompactNumber(CONTRACTS.reduce((s, c) => s + c.rentalPrice, 0))}
                             sub="Giá thuê/tháng"
                             color="bg-violet-500"
                         />
@@ -1249,14 +1199,14 @@ export function StatisticsModule() {
                                     header: "Tiền cọc",
                                     headerClassName: "px-4 py-3 text-right font-medium",
                                     cellClassName: "whitespace-nowrap px-4 py-3 text-right font-mono text-xs text-gray-600",
-                                    render: (contract) => fmtM(contract.deposit),
+                                    render: (contract) => formatCompactNumber(contract.deposit),
                                 },
                                 {
                                     key: "rentalPrice",
                                     header: "Giá/tháng",
                                     headerClassName: "px-4 py-3 text-right font-medium",
                                     cellClassName: "whitespace-nowrap px-4 py-3 text-right font-mono text-xs font-semibold text-gray-800",
-                                    render: (contract) => fmtM(contract.rentalPrice),
+                                    render: (contract) => formatCompactNumber(contract.rentalPrice),
                                 },
                                 {
                                     key: "status",
