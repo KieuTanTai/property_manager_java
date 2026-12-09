@@ -1,0 +1,16 @@
+.git
+.vscode
+**/target
+**/node_modules
+**/.venv
+**/dist
+**/build
+**/.cert
+**/application.properties
+**/.env
+**/.env.*
+!.env.example
+**/storage
+**/metadata
+**/__pycache__
+**/*.pyc

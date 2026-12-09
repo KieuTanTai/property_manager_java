@@ -1,399 +1,200 @@
-# Backend - Tổng quan và quy ước phát triển
+# Property Manager
 
-## 1. Tổng quan dự án
+Hệ thống quản lý mặt bằng trung tâm thương mại, hợp đồng thuê, hóa đơn, thanh toán, ticket hỗ trợ và thông báo. Repository hiện gồm frontend React, backend Java Spring Boot theo module và dịch vụ chatbot riêng.
 
-Đây là backend của hệ thống quản lý mặt bằng trung tâm mua sắm. Hệ thống phục vụ các chủ đầu tư, ban quản lý và người vận hành trung tâm mua sắm trong việc:
+## Công nghệ
 
-- Quản lý mặt bằng, vị trí, loại hình kinh doanh và trạng thái cho thuê.
-- Quản lý sản phẩm/dịch vụ được phép kinh doanh tại từng mặt bằng.
-- Quản lý hợp đồng thuê, điều khoản, vi phạm, hóa đơn và biên nhận.
-- Quản lý tài khoản, hồ sơ người dùng, vai trò và quyền truy cập.
-- Quản lý ticket hỗ trợ, thông báo và người nhận thông báo.
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS.
+- **Backend:** Java 21, Spring Boot 4, Maven, Spring Data JPA.
+- **Dữ liệu:** MariaDB.
+- **Tích hợp:** RabbitMQ cho sự kiện ticket/thông báo; Cloudinary để lưu ảnh và video.
+- **Chatbot:** dịch vụ Python độc lập trong `chatbot/`.
 
-Backend được tổ chức theo kiến trúc **module-based microservices**. Mỗi module là một ứng dụng ASP.NET Core độc lập, có thể chạy, đóng gói và triển khai riêng. Các module sở hữu phần nghiệp vụ và persistence của mình; mã nguồn dùng chung được đặt trong project `Shared`.
-
-## 2. Công nghệ và nền tảng
-
-- .NET 10 và ASP.NET Core.
-- Entity Framework Core cho truy cập dữ liệu.
-- MySQL/MariaDB thông qua `MySql.EntityFrameworkCore`.
-- Redis/`StackExchange.Redis` cho các nhu cầu cache.
-- RabbitMQ cho khả năng tích hợp bất đồng bộ giữa các service.
-- Swagger/OpenAPI cho tài liệu và kiểm thử API.
-- Serilog và các extension logging trong `Shared`.
-- Docker Compose/Dockerfile cho môi trường chạy service.
-
-## 3. Cấu trúc cấp backend
+## Cấu trúc repository
 
 ```text
-Backend/
-├── Backend.sln.DotSettings.user
-├── compose.yaml
-├── Module/
-│   ├── Gateway/
-│   │   ├── Program.cs
-│   │   ├── Gateway.csproj
-│   │   └── Gateway.http
-│   ├── Identity/
-│   │   ├── Application/
-│   │   ├── Credential/
-│   │   ├── Infrastructure/
-│   │   ├── Interfaces/
-│   │   ├── Models/
-│   │   ├── Presentation/
-│   │   ├── Utils/
-│   │   ├── Program.cs
-│   │   └── Identity.csproj
-│   ├── Premise/
-│   │   ├── Application/
-│   │   ├── Infrastructures/
-│   │   ├── Interfaces/
-│   │   ├── Models/
-│   │   ├── Program.cs
-│   │   └── Premise.csproj
-│   ├── Contract/
-│   │   ├── Application/
-│   │   ├── Infrastructure/
-│   │   ├── Interfaces/
-│   │   ├── Models/
-│   │   ├── Utils/
-│   │   ├── Program.cs
-│   │   └── Contract.csproj
-│   └── TicketAndNotification/
-│       ├── Infrastructure/
-│       ├── Models/
-│       ├── Program.cs
-│       └── TicketAndNotification.csproj
-└── Shared/
-    ├── Interfaces/
-    ├── Logging/
-    ├── ModelHelper/
-    ├── Persistence/
-    ├── Validate/
-    └── Shared.csproj
+property_manager_java/
+├── Frontend/                 # Ứng dụng web React
+├── backend/
+│   ├── src/                  # BackendApplication: launcher chạy các service
+│   ├── shared/               # Thành phần dùng chung, gồm Cloudinary storage
+│   ├── gateway/              # Gateway HTTP cho frontend
+│   ├── identity/             # Tài khoản, hồ sơ, xác thực và phân quyền
+│   ├── premise/              # Mặt bằng, vị trí và thông tin cho thuê
+│   ├── contract/             # Hợp đồng, hóa đơn, biên nhận và tài chính
+│   ├── payment/              # Tích hợp thanh toán
+│   └── ticketandnotification/ # Ticket, thông báo và RabbitMQ
+└── chatbot/                  # Dịch vụ chatbot độc lập
 ```
 
-`bin/` và `obj/` là thư mục sinh bởi quá trình build, không phải một phần của cấu trúc mã nguồn và không được dùng để đặt code nghiệp vụ.
+Các module ứng dụng backend chạy thành các tiến trình riêng. `shared` là thư viện Maven được các module sử dụng, không phải một HTTP service.
 
-## 4. Các module hiện có
+## Yêu cầu
 
-### Gateway
+- Java 21.
+- Maven 3.9 trở lên.
+- Node.js và npm.
+- MariaDB.
+- Docker Compose nếu muốn chạy RabbitMQ bằng cấu hình có sẵn.
+- Tài khoản Cloudinary nếu sử dụng chức năng tải ảnh/video.
 
-Điểm vào tập trung cho client và là nơi phù hợp để định tuyến request đến các service. Gateway có `Program.cs` và project riêng. Các endpoint thử nghiệm hoặc endpoint trung gian phải được thay thế bằng route thực tế khi tích hợp các service.
+## Cấu hình backend
 
-### Identity
+Mỗi module có file mẫu `src/main/resources/application.properties.example`. Tạo file `application.properties` tương ứng và điền cấu hình môi trường cục bộ; các file `application.properties` bị Git bỏ qua.
 
-Phụ trách xác thực và phân quyền:
+Ví dụ trên PowerShell:
 
-- Account và trạng thái tài khoản.
-- User profile.
-- Role, permission và additional permission.
-- Login, register, đổi mật khẩu, vô hiệu hóa tài khoản.
-- Cache role/permission và các helper liên quan API/account.
-
-Đây là module đầy đủ nhất và là mẫu tham khảo cho cách tổ chức `Application`, `Infrastructure`, `Interfaces`, `Models`, `Presentation` và `Utils`.
-
-### Premise
-
-Phụ trách nghiệp vụ mặt bằng:
-
-- Location.
-- Premise và rented premise.
-- Business type.
-- Media của mặt bằng.
-- Quan hệ premise-business type/product-business type.
-- Whitelist sản phẩm.
-
-### Contract
-
-Phụ trách nghiệp vụ hợp đồng và tài chính liên quan:
-
-- Contract và contract regulation.
-- Contract violation.
-- Regulation.
-- Monthly invoice, invoice detail và receipt.
-- Enum trạng thái hợp đồng/hóa đơn trong `Utils/Enum`.
-
-### TicketAndNotification
-
-Phụ trách ticket hỗ trợ và thông báo:
-
-- Ticket.
-- Ticket media.
-- Notification.
-- Notification recipient.
-
-Module đã có DbContext, entity configuration và repository infrastructure; các lớp application/interface/presentation có thể được bổ sung theo cấu trúc chuẩn khi API nghiệp vụ được mở rộng.
-
-## 5. Cấu trúc chuẩn của một module
-
-Một module mới nên theo cấu trúc sau:
-
-```text
-<Module>/
-├── Application/
-│   ├── <Feature>Application.cs
-│   └── ...
-├── Credential/                         # tùy module
-│   └── ...
-├── Infrastructure/
-│   ├── Cache/                          # cache, pool, cache adapter
-│   ├── DIContainer/
-│   │   ├── Collection<Module>Application.cs
-│   │   └── Collection<Module>Repository.cs
-│   ├── Persistence/
-│   │   ├── Configurations/
-│   │   │   └── Context<Entity>Configuration.cs
-│   │   └── DbContext/
-│   │       └── <Module>DbContext.cs
-│   └── Repository/
-│       ├── <Feature>Repository/
-│       │   └── <Entity>Repository.cs
-│       └── Ef<Module>UnitOfWork.cs
-├── Interfaces/
-│   ├── IApplication/
-│   │   └── I<Feature>Application.cs
-│   ├── IRepository/
-│   │   └── I<Entity>Repository.cs
-│   └── <Feature>/                       # nhóm interface đặc thù nếu cần
-├── Models/
-│   ├── <BoundedContext>/
-│   │   └── <Entity>Model.cs
-│   └── ...
-├── Presentation/
-│   ├── Controller/
-│   │   ├── <Feature>Controller.cs
-│   │   └── CustomControllerBase.cs
-│   └── Record/
-│       ├── <Feature>/
-│       │   ├── Record<Create><Feature>Request.cs
-│       │   └── Record<Feature>Response.cs
-│       └── ...
-├── Utils/
-│   ├── Enum/
-│   │   └── E<Domain>Status.cs
-│   ├── <Feature>Helper.cs
-│   └── ...
-├── Program.cs
-├── <Module>.csproj
-└── <Module>.http
+```powershell
+Get-ChildItem backend -Directory | ForEach-Object {
+    $example = Join-Path $_.FullName 'src/main/resources/application.properties.example'
+    $local = Join-Path $_.FullName 'src/main/resources/application.properties'
+    if ((Test-Path $example) -and -not (Test-Path $local)) {
+        Copy-Item $example $local
+    }
+}
 ```
 
-### Application
+Sau đó cập nhật thông tin database và các secret trong những file vừa tạo, hoặc cung cấp biến môi trường. Không commit mật khẩu, API key hay secret thật.
 
-Chứa lớp điều phối use case và nghiệp vụ ở cấp ứng dụng. Application nhận input đã được kiểm tra cơ bản từ presentation, gọi repository/interface phù hợp, áp dụng quy tắc nghiệp vụ và trả kết quả cho controller. Không đặt truy vấn EF Core trực tiếp trong lớp application nếu truy vấn đó thuộc trách nhiệm repository.
+Cấu hình thường cần có:
 
-Ví dụ hiện có: `Identity/Application/AccountApplication.cs`, `AuthorizationApplication.cs` và `UserProfileApplication.cs`.
+- MariaDB URL, username và password cho `identity`, `premise`, `contract`, `payment`, `ticketandnotification`.
+- `INTERNAL_GATEWAY_API_KEY` dùng chung giữa gateway và các module cần xác thực request nội bộ.
+- `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` nếu bật upload media.
+- SMTP credentials nếu dùng chức năng gửi email trong `contract`.
+- Các URL service nếu các module không chạy trên cổng mặc định.
 
-### Infrastructure
+File `.example` của từng module là nguồn tham khảo chính xác cho tên biến môi trường và giá trị mặc định.
 
-Chứa phần triển khai kỹ thuật của module:
+## Chạy backend
 
-- `DIContainer`: các extension đăng ký dependency injection cho application và repository.
-- `Persistence/DbContext`: `DbContext` của riêng module.
-- `Persistence/Configurations`: ánh xạ model sang bảng/cột, khóa, index, quan hệ, default value và delete behavior bằng `IEntityTypeConfiguration<T>`.
-- `Repository`: triển khai các interface repository, truy vấn EF Core, thao tác entity và unit of work.
-- `Cache`: cache/pool, nếu module có nhu cầu.
+Khởi động MariaDB trước và đảm bảo database trong cấu hình đã tồn tại, sau đó mở terminal tại thư mục `backend`:
 
-Infrastructure được phép phụ thuộc vào EF Core, Redis, RabbitMQ hoặc thư viện hạ tầng; các layer khác nên phụ thuộc vào abstraction trong `Interfaces`.
-
-### Interfaces
-
-Chứa các interface định nghĩa **hợp đồng cấu trúc** giữa các layer:
-
-- `IApplication`: public contract của use case application.
-- `IRepository`: thao tác đọc/ghi dữ liệu và truy vấn theo domain.
-- Interface helper hoặc interface đặc thù của module, chẳng hạn `IAccountHelper`, `IApiHelper`.
-
-Interface không chứa logic triển khai. Tên interface bắt đầu bằng `I`, phương thức cần thể hiện rõ mục đích và hỗ trợ `CancellationToken` cho thao tác bất đồng bộ.
-
-### Models
-
-Chứa model/entity của module, thường phân chia tiếp theo bounded context hoặc feature như `Account`, `Role`, `Contract`, `Invoice`, `Premise`, `Notification`.
-
-Quy ước model:
-
-- Model phải mô tả rõ domain và dùng annotation khi annotation đó có ý nghĩa trực tiếp với dữ liệu/validation, ví dụ `[MaxLength(255)]`, `[Required]`, `[Key]` khi phù hợp.
-- Ràng buộc mapping chuyên sâu (tên bảng/cột, index, quan hệ, delete behavior) đặt tại `Infrastructure/Persistence/Configurations`, không dồn toàn bộ vào model.
-- Model có thể có hoặc không có navigation properties. Chỉ thêm navigation property khi domain hoặc use case cần quan hệ đó; không thêm chỉ để tiện truy vấn.
-- Các setter nên được giới hạn (`private set`/`init`) và thay đổi trạng thái qua method có kiểm tra nghiệp vụ khi cần.
-- Constructor và `ModelFieldGuard` được dùng để bảo vệ giá trị bắt buộc, độ dài và invariant của model.
-- Không hardcode giá trị nghiệp vụ, quyền, trạng thái, giới hạn hoặc cấu hình trong code. Giá trị phải đến từ request, cấu hình, database, enum/domain constant hoặc abstraction phù hợp.
-- Ngoại lệ được chấp nhận cho thời điểm khởi tạo như `DateTime.Now` trong model hiện tại; không dùng thời gian cố định hardcode để giả lập dữ liệu.
-- Model dùng cho persistence không mặc nhiên là DTO của API. Khi request/response có hình dạng khác entity, tạo record riêng trong `Presentation/Record`.
-
-### Presentation
-
-Chứa lớp giao tiếp HTTP:
-
-- `Controller`: định nghĩa route, binding request, kiểm tra input ở mức API, gọi application, chuyển kết quả thành HTTP response và ghi log theo convention.
-- `Record`: DTO dạng `record` cho request/response. Nên chia theo feature (`Account`, `Profile`, `Authorization`) và đặt tên rõ hướng dữ liệu.
-- `CustomControllerBase`: base controller dùng chung cho module nếu cần.
-
-Controller không chứa truy vấn database và không nên chứa nghiệp vụ domain phức tạp. Các lỗi input phải trả response phù hợp và được log theo chuẩn của module; không dùng catch rộng để âm thầm bỏ qua lỗi.
-
-> Một số tài liệu cũ có thể gọi nhóm này là “Persistence chứa controller và DTO”. Theo cấu trúc hiện tại, controller và DTO nằm ở `Presentation`; `Persistence`/`Infrastructure/Persistence` dành cho DbContext, configuration và data access.
-
-### Persistence
-
-Trong cấu trúc hiện tại, persistence chủ yếu nằm dưới `Infrastructure/Persistence`. Đây là nơi chứa:
-
-- `DbContext` của service.
-- Entity configurations.
-- Các thiết lập mapping, migration/seeding nếu module có sử dụng.
-
-Controller và DTO không đặt ở đây. Nếu một module tách `Persistence` ở cấp root, thư mục đó vẫn chỉ nên chứa thành phần truy cập/lưu trữ dữ liệu, không chứa HTTP endpoint.
-
-### Utils
-
-Chứa các tiện ích hỗ trợ module, không phải nơi gom tùy tiện mọi logic:
-
-- Helper kiểm tra/chuẩn hóa input và nghiệp vụ nhỏ, ví dụ email/password hoặc mapping API.
-- Enum theo domain như `EContractStatus`, `EInvoiceStatus`.
-- Hashing, permission map, constant có tên rõ nghĩa hoặc adapter kỹ thuật.
-
-Utility phải có trách nhiệm hẹp, dễ kiểm thử và không truy cập trực tiếp `DbContext` nếu trách nhiệm đó thuộc repository/application.
-
-### Credential
-
-Chứa kiểu dữ liệu hoặc placeholder liên quan credential/secret khi module cần. Không commit password, token, connection string hoặc secret thật vào source control; dùng configuration, secret store hoặc environment variables.
-
-### Program.cs và project file
-
-`Program.cs` là composition root của service: cấu hình authentication/authorization, controller, Swagger, middleware và endpoint mapping. Mỗi module có `.csproj` riêng, tham chiếu `Shared` khi dùng abstraction/extension dùng chung.
-
-## 6. Shared project
-
-`../../CSharp/Monolith_To_MicroService/Backend/Shared` là project chứa các extension, abstraction và thành phần dùng chung cho nhiều module. Shared không chứa nghiệp vụ riêng của Identity, Premise, Contract hay TicketAndNotification.
-
-```text
-Shared/
-├── Interfaces/
-│   ├── IBaseAssociativeRepository.cs
-│   ├── IBasePostRepository.cs
-│   ├── IBaseReadRepository.cs
-│   └── IUnitOfWork.cs
-├── Logging/
-│   ├── ILogPool.cs
-│   ├── LogEntry.cs
-│   ├── LogExtensions.cs
-│   └── LogPool.cs
-├── ModelHelper/
-│   └── ModelFieldGuard.cs
-├── Persistence/
-│   ├── Record/
-│   │   ├── Auth/
-│   │   │   ├── RecordAuthRequest.cs
-│   │   │   └── RecordAuthResponse.cs
-│   │   └── RecordBaseCursorPage.cs
-│   └── SharedGetApplyPagingRepository.cs
-├── Validate/
-│   └── SharedValidationMethods.cs
-└── Shared.csproj
+```powershell
+cd backend
+mvn spring-boot:run
 ```
 
-Vai trò chính:
+Lệnh này chạy `BackendApplication`: đóng gói Maven reactor rồi khởi động gateway và các module ứng dụng thành những tiến trình riêng. Mặc định launcher cũng chạy hai ticket event worker. Dừng các tiến trình bằng `Ctrl+C` trong terminal chạy launcher.
 
-- `Interfaces`: interface generic dùng lại cho read/post/associative repository và unit of work.
-- `Logging`: abstraction, entry, pool và extension để các module ghi log thống nhất theo module/layer.
-- `ModelHelper`: guard dùng chung để kiểm tra field bắt buộc và độ dài.
-- `Persistence/Record`: record dùng chung cho authentication và cursor pagination.
-- `SharedGetApplyPagingRepository`: logic áp dụng cursor paging dùng lại giữa các repository.
-- `Validate`: các phương thức validation không thuộc riêng một module.
+Các cổng mặc định:
 
-Khi thêm code vào `Shared`, phải bảo đảm code thật sự dùng được bởi từ hai module trở lên hoặc là infrastructure cross-cutting. Không đưa entity, controller, use case hay policy riêng của một module vào Shared.
+| Service | HTTPS | HTTP |
+|---|---:|---:|
+| Gateway | 7002 | 5116 |
+| Identity | 7048 | 5143 |
+| Premise | 7081 | 5038 |
+| Contract | 7255 | 5218 |
+| Ticket and notification | 7092 | 5000 |
+| Payment | — | 5144 |
 
-## 7. Luồng xử lý request chuẩn
+Gateway là điểm truy cập API cho frontend. Cấu hình URL nội bộ mặc định được khai báo trong `backend/gateway/src/main/resources/application.properties.example`.
 
-```text
-Client
-  -> Gateway (nếu request đi qua gateway)
-  -> Controller / Presentation
-  -> Record binding và validation input
-  -> Application / use case
-  -> Interface repository
-  -> Infrastructure repository
-  -> DbContext + Persistence configuration
-  -> Database
+Để thay đổi số ticket event worker do launcher chạy, đặt biến trước khi khởi động. Ví dụ:
+
+```powershell
+$env:TICKET_EVENTS_WORKER_PROCESSES = '3'
+mvn spring-boot:run
 ```
 
-Kết quả đi theo chiều ngược lại. Logging dùng abstraction của `Shared`; cache/message broker chỉ được gọi qua thành phần phù hợp của module hoặc abstraction dùng chung, không để controller tự thao tác trực tiếp.
+Đặt `0` để tắt worker do launcher quản lý. Xóa biến trong terminal hiện tại bằng `Remove-Item Env:TICKET_EVENTS_WORKER_PROCESSES`.
 
-## 8. Quy ước mã nguồn
+## RabbitMQ
 
-### Namespace và tên file
+Khởi động broker từ thư mục gốc repository:
 
-- Namespace phản ánh đúng module và đường dẫn thư mục, ví dụ `Identity.Infrastructure.Repository.AccountRepository`.
-- Class, method và property dùng PascalCase; biến/tham số dùng camelCase.
-- Interface bắt đầu bằng `I`; application/repository/controller kết thúc bằng hậu tố tương ứng.
-- Entity persistence kết thúc bằng `Model` theo convention hiện tại.
-- Request/response HTTP dùng `Record...Request` và `Record...Response`.
-- Tên DbContext theo `<Module>DbContext`; unit of work EF theo `Ef<Module>UnitOfWork`.
+```powershell
+docker compose -f backend/ticketandnotification/compose.yaml up -d rabbitmq
+```
 
-### Dependency và ranh giới layer
+Management UI ở `http://localhost:15672`. Tài khoản mặc định cho môi trường phát triển là `myuser` / `secret`; có thể thay bằng `RABBITMQ_USERNAME` và `RABBITMQ_PASSWORD`. Cấu hình ứng dụng và broker phải dùng cùng thông tin đăng nhập.
 
-- Presentation gọi Application.
-- Application dùng Interfaces.
-- Infrastructure triển khai Interfaces và làm việc với external systems/database.
-- Models không phụ thuộc controller.
-- Shared chỉ cung cấp thành phần dùng chung, không tham chiếu ngược vào module.
-- Không truy cập trực tiếp repository cụ thể từ controller nếu use case cần được điều phối qua application.
+Ticket tạo/cập nhật và notification được gán tới người nhận phát sự kiện sau khi transaction database commit. Các worker chạy độc lập cùng cạnh tranh xử lý queue `tickets.events.worker`; có thể tăng số tiến trình để quan sát phân phối tải. Log worker có các sự kiện `TICKET_EVENT_CONSUMED` và `NOTIFICATION_EVENT_CONSUMED`. Message lỗi được thử lại theo cấu hình và sau đó chuyển vào dead-letter queue. Chi tiết luồng và cách chạy worker thủ công nằm trong [README của ticketandnotification](backend/ticketandnotification/README.md).
 
-### Dữ liệu và validation
+## Chạy frontend
 
-- Dùng async API của EF Core và truyền `CancellationToken` xuyên suốt khi có thể.
-- Dùng `AsNoTracking` cho truy vấn chỉ đọc.
-- Dùng `AsSplitQuery` khi include nhiều collection có nguy cơ tạo Cartesian explosion.
-- Kiểm tra page size, email, password, identifier và collection rỗng ở ranh giới phù hợp.
-- Ràng buộc database được thể hiện rõ bằng configuration: key, required, max length, unique index, timestamp, quan hệ và delete behavior.
-- Không hardcode connection string, secret, password, permission runtime hoặc giá trị nghiệp vụ.
+```powershell
+cd Frontend
+npm install
+npm run dev
+```
 
-### Logging và lỗi
+Vite chạy frontend HTTPS ở `https://localhost:8443`. Script `predev` tạo chứng chỉ phát triển. Mặc định frontend proxy `/api` và `/hubs` tới gateway `https://localhost:7002`, còn `/chatbot-api` tới chatbot `http://localhost:8001`.
 
-- Ghi log theo module và layer bằng `ILogPool`/`LogExtensions` hiện có.
-- Log validation bị từ chối ở mức warning; log lỗi kỹ thuật kèm exception ở mức error.
-- Không nuốt exception bằng catch rỗng hoặc trả về kết quả thành công giả.
-- `OperationCanceledException` phải được xử lý nhất quán với convention của API và không được biến thành lỗi không rõ nguyên nhân.
+Frontend đọc các biến `VITE_*` từ môi trường hoặc file `.env`; xem [Frontend/.env.example](Frontend/.env.example). Một số biến tùy chọn:
 
-### API
+- `VITE_API_BASE_URL`: API base URL, mặc định `/api`.
+- `VITE_CHATBOT_API_BASE_URL`: chatbot API base URL, mặc định `/chatbot-api/api`.
+- `VITE_GOOGLE_CLIENT_ID`: Google Sign-In nếu được cấu hình.
+- `GATEWAY_API_PROXY_TARGET`, `CHATBOT_API_PROXY_TARGET`: URL đích cho proxy của Vite.
 
-- Dùng attribute routing và `[ApiController]`.
-- Dùng `[RequireHttps]` cho endpoint cần HTTPS theo convention hiện tại.
-- API request/response dùng record riêng, không expose entity nếu không cần.
-- Response status phải phản ánh kết quả: input không hợp lệ, không tìm thấy, thành công hoặc lỗi xử lý.
-- Swagger chỉ là công cụ mô tả/kiểm thử; không đặt nghiệp vụ vào cấu hình Swagger.
+Build frontend production:
 
-## 9. Khi tạo module hoặc feature mới
+```powershell
+npm run build
+```
 
-1. Xác định bounded context, dữ liệu sở hữu và API của module; không dùng chung DbContext giữa các module.
-2. Tạo model và constructor/invariant cần thiết; quyết định rõ navigation properties có thực sự cần hay không.
-3. Tạo interface application/repository trước khi viết implementation.
-4. Tạo DbContext và configuration cho key, column, index, timestamp và quan hệ.
-5. Viết repository trong `Infrastructure`, application trong `Application`, rồi đăng ký DI trong `DIContainer`.
-6. Tạo record request/response và controller trong `Presentation`.
-7. Tách helper/enum vào `Utils`; chỉ đưa abstraction thực sự dùng chung vào `Shared`.
-8. Cập nhật `.csproj`, compose/Docker và tài liệu API nếu service cần được chạy độc lập.
+## Chatbot
 
-## 10. Spring Boot modules
+Chatbot là ứng dụng Python độc lập; Vite mong đợi API chatbot tại `http://localhost:8001` theo cấu hình mặc định. Tài liệu hiện có trong `chatbot/README.md` có thể chưa đồng bộ với cấu trúc frontend/backend của repo; hãy dùng cấu hình và mã nguồn hiện tại trong `chatbot/` làm căn cứ khi thiết lập dịch vụ này.
 
-Java services live under `backend/`. The Maven reactor includes `shared`, `gateway`, `identity`, `premise`, `contract`, and `ticketandnotification`; `shared` is a reusable JAR, while the other modules are independent Spring Boot applications.
+## Docker và triển khai AWS
 
-| ASP.NET Core | Spring Boot |
-|---|---|
-| Application/use-case services | `@Service` application services |
-| Application and repository interfaces | Java interfaces injected through Spring |
-| EF Core `DbContext` and entity configuration | Spring Data JPA repositories and entity mapping |
-| Controller and presentation records | `@RestController` and request/response records |
-| `IOptions` and appsettings | `application.properties` and environment placeholders |
-| Hosted services | Spring scheduled/background services |
-| SignalR hub | WebSocket/realtime adapter |
+Repository có Dockerfile cho frontend, chatbot và các backend service. Backend dùng chung `backend/Dockerfile`; build riêng image cho từng module để có thể triển khai và scale từng service độc lập. Build backend image từ **thư mục gốc repository** để Maven nhìn thấy toàn bộ reactor:
 
-Keep HTTP binding and status mapping in presentation, use-case orchestration in application services, and persistence or external clients in infrastructure. A Spring module does not need to reproduce .NET folder names exactly; it should preserve the same boundaries and contracts using Spring conventions. Put only cross-module abstractions and helpers in `shared`.
+```powershell
+docker build -f backend/Dockerfile --build-arg SERVICE=gateway -t property-manager/gateway:latest .
+docker build -f backend/Dockerfile --build-arg SERVICE=identity -t property-manager/identity:latest .
+docker build -f backend/Dockerfile --build-arg SERVICE=premise -t property-manager/premise:latest .
+docker build -f backend/Dockerfile --build-arg SERVICE=contract -t property-manager/contract:latest .
+docker build -f backend/Dockerfile --build-arg SERVICE=payment -t property-manager/payment:latest .
+docker build -f backend/Dockerfile --build-arg SERVICE=ticketandnotification -t property-manager/ticketandnotification:latest .
+```
 
-The Java services retain the established API route casing and database table/column mappings. Examples include `/api/Premise`, `/api/contract` and `/api/Contract`, `/api/Ticket`, and `/api/Notification`. Module-specific ports, database settings, secrets, mail, and internal API keys are configured in each module's `src/main/resources/application.properties`; use that file as the source of truth for the environment-variable names.
+Image API lắng nghe HTTP tại cổng `8080`; TLS nên được kết thúc ở Application Load Balancer. Cấu hình URL giữa service bằng các biến `MODULE_*_URL` để gateway gọi các địa chỉ nội bộ do AWS service discovery cung cấp. Truyền database, RabbitMQ, Cloudinary, API key và các secret qua cấu hình runtime của ECS/Secrets Manager, không đưa vào Docker build arguments hoặc image.
 
-Run the module tests and compile the full reactor from the repository root with:
+Ticket consumer chạy thành task riêng từ cùng module:
+
+```powershell
+docker build -f backend/Dockerfile --build-arg SERVICE=ticketandnotification --build-arg PROCESS=worker -t property-manager/ticket-worker:latest .
+```
+
+Worker không mở HTTP port; đặt nhiều task worker để RabbitMQ phân phối message qua cùng queue. Không cần chạy backend `BackendApplication` launcher trong ECS vì launcher này dành cho môi trường phát triển, nơi các module và workers được khởi động trong cùng một máy.
+
+Build frontend và chatbot image:
+
+```powershell
+docker build -f Frontend/Dockerfile -t property-manager/frontend:latest Frontend
+docker build -f chatbot/Dockerfile -t property-manager/chatbot:latest chatbot
+```
+
+Frontend container lắng nghe cổng `8080`; đặt `GATEWAY_URL` và `CHATBOT_URL` thành URL nội bộ có thể truy cập từ container frontend. Push các image lên Amazon ECR rồi dùng ECS/Fargate cho các container; dùng dịch vụ managed phù hợp cho MariaDB và RabbitMQ thay vì lưu dữ liệu stateful trong container.
+
+## Kiểm tra và build
+
+Build toàn bộ backend mà không chạy service:
+
+```powershell
+mvn -f backend/pom.xml clean package
+```
+
+Chạy test backend:
 
 ```powershell
 mvn -f backend/pom.xml test
 ```
+
+Build frontend:
+
+```powershell
+cd Frontend
+npm run build
+```
+
+## Một số lỗi cấu hình thường gặp
+
+- **Không kết nối được database:** kiểm tra MariaDB đang chạy, database đã tồn tại và URL/user/password trong đúng module.
+- **Gateway không gọi được service:** kiểm tra các URL `MODULE_*_URL`, API key nội bộ và cổng service.
+- **RabbitMQ `ACCESS_REFUSED`:** kiểm tra username/password, quyền truy cập virtual host `/` và bảo đảm backend đang kết nối đúng broker.
+- **Upload Cloudinary thất bại:** kiểm tra ba biến Cloudinary và quyền upload của tài khoản.
+- **Frontend không gọi được API:** khởi động backend trước, kiểm tra gateway ở cổng 7002 và cấu hình proxy Vite.

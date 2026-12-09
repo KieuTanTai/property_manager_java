@@ -12,3 +12,4 @@ COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
 
 EXPOSE 8080
+ENV PORT=8080 GATEWAY_URL=http://gateway:8080 CHATBOT_URL=http://chatbot:8000
