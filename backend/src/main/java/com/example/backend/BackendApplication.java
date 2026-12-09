@@ -118,6 +118,17 @@ public final class BackendApplication {
             }));
         }
 
+        Path workerJar = root.resolve("ticketandnotification").resolve("target")
+                .resolve("ticketandnotification-0.0.1-SNAPSHOT-worker.jar").toAbsolutePath().normalize();
+        String expectedWorkerJar = workerJar.toString().toLowerCase(java.util.Locale.ROOT);
+        ProcessHandle.allProcesses().forEach(process -> process.info().commandLine().ifPresent(commandLine -> {
+            String command = commandLine.toLowerCase(java.util.Locale.ROOT);
+            if (process.pid() != ProcessHandle.current().pid() && command.contains("-jar")
+                    && command.contains(expectedWorkerJar)) {
+                orphans.add(process);
+            }
+        }));
+
         for (ProcessHandle orphan : orphans) {
             log("STOPPING_ORPHAN pid=" + orphan.pid());
             stopProcessTree(orphan);
@@ -160,10 +171,8 @@ public final class BackendApplication {
             command.add("--server.port=" + ports.get(0).port());
             ProcessBuilder builder = new ProcessBuilder(command).directory(serviceDir.toFile()).inheritIO();
             Map<String, String> env = builder.environment();
-            env.put("RABBITMQ_HOST_NAME", "localhost");
-            env.put("RABBITMQ_PORT", "5672");
-            env.put("RABBITMQ_USER_NAME", "myuser");
-            env.put("RABBITMQ_PASSWORD", "secret");
+            env.putIfAbsent("RABBITMQ_HOST", "localhost");
+            env.putIfAbsent("RABBITMQ_PORT", "5672");
             env.put("SPRING_DOCKER_COMPOSE_ENABLED", "false");
             String internalKey = System.getenv().getOrDefault("INTERNAL_GATEWAY_API_KEY", "local-development-internal-gateway-key");
             if (name.equals("identity") || name.equals("gateway") || name.equals("contract") || name.equals("ticketandnotification")) {
@@ -193,7 +202,40 @@ public final class BackendApplication {
             log("SERVICE_READY service=" + name + " pid=" + process.pid()
                     + " ports=" + formatPorts(ports));
         }
+        startTicketEventWorkers(root);
         log("RUN_READY message=\"All backend modules are running. Press Ctrl+C to stop them.\"");
+    }
+
+    private static void startTicketEventWorkers(Path root) throws IOException, InterruptedException {
+        Path workerJar = root.resolve("ticketandnotification").resolve("target")
+                .resolve("ticketandnotification-0.0.1-SNAPSHOT-worker.jar");
+        if (!Files.isRegularFile(workerJar)) {
+            throw new IllegalStateException("Packaged ticket event worker JAR was not created: " + workerJar);
+        }
+        int workerCount = Integer.parseInt(System.getenv().getOrDefault("TICKET_EVENTS_WORKER_PROCESSES", "2"));
+        if (workerCount < 0) throw new IllegalArgumentException("TICKET_EVENTS_WORKER_PROCESSES cannot be negative.");
+        for (int index = 1; index <= workerCount; index++) {
+            String name = "ticket-event-worker-" + index;
+            List<String> command = List.of("java", "-jar", workerJar.toAbsolutePath().toString());
+            ProcessBuilder builder = new ProcessBuilder(command)
+                    .directory(workerJar.getParent().getParent().getParent().toFile())
+                    .inheritIO();
+            Map<String, String> env = builder.environment();
+            env.putIfAbsent("RABBITMQ_HOST", "localhost");
+            env.putIfAbsent("RABBITMQ_PORT", "5672");
+            env.put("TICKET_EVENTS_WORKER_ID", name);
+            env.put("SPRING_DOCKER_COMPOSE_ENABLED", "false");
+            Process process = builder.start();
+            CHILDREN.put(name, process);
+            saveProcessManifest();
+            log("PROCESS_STARTED service=" + name + " pid=" + process.pid() + " queue=tickets.events.worker");
+            TimeUnit.SECONDS.sleep(2);
+            if (!process.isAlive()) {
+                log("PROCESS_START_FAILED service=" + name + " pid=" + process.pid()
+                        + " exitCode=" + process.exitValue());
+                throw new IllegalStateException(name + " stopped during startup (exit code " + process.exitValue() + ").");
+            }
+        }
     }
 
     private static void waitForPort(String service, int port, Process process) throws InterruptedException {
@@ -252,7 +294,7 @@ public final class BackendApplication {
                 }
             }
 
-            for (PortBinding port : SERVICES.get(service)) {
+            for (PortBinding port : SERVICES.getOrDefault(service, List.of())) {
                 boolean closed = waitForPortClosed(port.port());
                 log((closed ? "PORT_CLOSED" : "PORT_STILL_LISTENING")
                         + " service=" + service + " port=" + port.port()

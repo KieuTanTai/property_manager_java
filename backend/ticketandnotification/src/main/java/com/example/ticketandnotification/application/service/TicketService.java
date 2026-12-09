@@ -9,19 +9,29 @@ import com.example.ticketandnotification.model.TicketModel;
 import com.example.ticketandnotification.repository.TicketRepository;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
+import com.example.ticketandnotification.messaging.TicketLifecycleEvent;
 
 @Service
 @Transactional(readOnly = true)
 public class TicketService implements TicketUseCase {
     private static final UUID EMPTY_ID = new UUID(0, 0);
     private final TicketRepository tickets;
+    private final ApplicationEventPublisher events;
 
     public TicketService(TicketRepository tickets) {
+        this(tickets, event -> { });
+    }
+
+    @Autowired
+    public TicketService(TicketRepository tickets, ApplicationEventPublisher events) {
         this.tickets = tickets;
+        this.events = events;
     }
 
     @Override public List<TicketResponse> getAll() {
@@ -64,8 +74,9 @@ public class TicketService implements TicketUseCase {
     @Transactional
     public TicketResponse create(CreateTicketRequest request) {
         requireId(request.accountId(), "A valid account id is required.");
-        return TicketResponse.from(tickets.save(
-                new TicketModel(request.accountId(), request.content(), request.type())));
+        TicketModel saved = tickets.save(new TicketModel(request.accountId(), request.content(), request.type()));
+        publishCreated(saved);
+        return TicketResponse.from(saved);
     }
 
     @Override
@@ -77,7 +88,9 @@ public class TicketService implements TicketUseCase {
                     requireId(request.accountId(), "A valid account id is required.");
                     return new TicketModel(request.accountId(), request.content(), request.type());
                 }).toList();
-        return tickets.saveAll(items).size();
+        List<TicketModel> saved = tickets.saveAll(items);
+        saved.forEach(this::publishCreated);
+        return saved.size();
     }
 
     @Override
@@ -87,7 +100,9 @@ public class TicketService implements TicketUseCase {
         requireId(request.accountId(), "A valid account id is required.");
         TicketModel ticket = findForUpdate(request.ticketId());
         apply(ticket, request);
-        return TicketResponse.from(tickets.save(ticket));
+        TicketModel saved = tickets.save(ticket);
+        publishUpdated(saved);
+        return TicketResponse.from(saved);
     }
 
     @Override
@@ -101,7 +116,19 @@ public class TicketService implements TicketUseCase {
             apply(ticket, request);
             return ticket;
         }).toList();
-        return tickets.saveAll(updates).size();
+        List<TicketModel> saved = tickets.saveAll(updates);
+        saved.forEach(this::publishUpdated);
+        return saved.size();
+    }
+
+    private void publishCreated(TicketModel ticket) {
+        events.publishEvent(TicketLifecycleEvent.created(ticket.getTicketId(), ticket.getTicketAccountId(),
+                ticket.getTicketType().name(), ticket.isTicketIsResolved()));
+    }
+
+    private void publishUpdated(TicketModel ticket) {
+        events.publishEvent(TicketLifecycleEvent.updated(ticket.getTicketId(), ticket.getTicketAccountId(),
+                ticket.getTicketType().name(), ticket.isTicketIsResolved()));
     }
 
     private TicketModel findForUpdate(UUID id) {
