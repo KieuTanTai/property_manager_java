@@ -12,6 +12,7 @@ import {formatDate} from "@/scripts/format"
 import type {DashboardData} from "@/types/dashboard"
 import {loadCursorPages} from "@/utils/pagination"
 import type {StatCardProps} from "@/types/componentProps"
+import {invoiceIsOverdue, invoiceReceivedAmount, normalizedInvoiceStatus} from "@/scripts/finance"
 
 function StatCard({label, value, sub, color}: StatCardProps) {
     return <div className="flex flex-col gap-2 rounded-xl border border-gray-100 bg-white p-5">
@@ -31,16 +32,27 @@ export function Dashboard() {
 
     useEffect(() => {
         const controller = new AbortController()
-        void Promise.all([
+        void Promise.allSettled([
             premiseApi.getPremise(controller.signal),
             loadCursorPages((cursor, signal) => contractApi.contracts(cursor, signal), controller.signal),
             loadCursorPages((cursor, signal) => contractApi.invoices(cursor, signal), controller.signal),
             ticketApi.tickets(controller.signal),
             identityApi.getAccountsByRoleCode("Customer").catch(() => []),
-        ]).then(([premises, contracts, invoices, tickets, customerAccounts]) => {
-            if (!controller.signal.aborted) setData({premises, contracts, invoices, tickets, customerAccounts})
-        }).catch((cause: unknown) => {
-            if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Không tải được tổng quan.")
+        ]).then(([premisesResult, contractsResult, invoicesResult, ticketsResult, customerAccountsResult]) => {
+            if (controller.signal.aborted) return
+            const premises = premisesResult.status === "fulfilled" ? premisesResult.value : []
+            const contracts = contractsResult.status === "fulfilled" ? contractsResult.value : []
+            const invoices = invoicesResult.status === "fulfilled" ? invoicesResult.value : []
+            const tickets = ticketsResult.status === "fulfilled" ? ticketsResult.value : []
+            const customerAccounts = customerAccountsResult.status === "fulfilled" ? customerAccountsResult.value : []
+            setData({premises, contracts, invoices, tickets, customerAccounts})
+            const failedSources = [premisesResult, contractsResult, invoicesResult, ticketsResult]
+                .filter((result) => result.status === "rejected").length
+            if (failedSources > 0) {
+                setError(failedSources === 4
+                    ? "Không tải được dữ liệu tổng quan từ các dịch vụ."
+                    : `Một số dữ liệu tổng quan chưa tải được (${failedSources} dịch vụ); các số liệu còn lại vẫn được hiển thị.`)
+            }
         }).finally(() => {
             if (!controller.signal.aborted) setIsLoading(false)
         })
@@ -50,13 +62,12 @@ export function Dashboard() {
     const rented = data.premises.filter((premise) => premise.premiseStatus === "Rented").length
     const available = data.premises.filter((premise) => premise.premiseStatus === "Available").length
     const activeContracts = data.contracts.filter((contract) => contract.contractStatus === "Signed").length
-    const overdueInvoices = data.invoices.filter((invoice) => invoice.invoiceStatus === "Overdue").length
+    const overdueInvoices = data.invoices.filter((invoice) => invoiceIsOverdue(invoice)).length
     const violations = data.contracts.flatMap((contract) => contract.contractViolations ?? [])
     const unresolvedViolations = violations.filter((violation) => !violation.violationIsResolved).length
     const openTickets = data.tickets.filter((ticket) => !ticket.ticketIsResolved).length
     const totalRevenue = data.invoices
-        .filter((invoice) => invoice.invoiceStatus === "Paid")
-        .reduce((sum, invoice) => sum + (invoice.invoiceTotalAmount ?? 0), 0)
+        .reduce((sum, invoice) => sum + invoiceReceivedAmount(invoice), 0)
     const getContractCustomerName = (accountId: string) => {
         const account = data.customerAccounts.find((item) => item.accountId.toLowerCase() === accountId.toLowerCase())
         return formatProfileFullName(account?.userProfile) || account?.accountEmail || "khách thuê"
@@ -82,7 +93,7 @@ export function Dashboard() {
         ...data.invoices.map((invoice) => ({
             id: `invoice-${invoice.invoiceId}`, date: invoice.invoiceCreatedAt,
             text: `Hóa đơn ${invoice.invoiceId} · ${invoice.invoiceStatus}`,
-            color: invoice.invoiceStatus === "Overdue" ? "text-red-600" : "text-violet-600", icon: "credit_card",
+            color: normalizedInvoiceStatus(invoice) === "overdue" ? "text-red-600" : "text-violet-600", icon: "credit_card",
         })),
         ...data.tickets.map((ticket) => ({
             id: `ticket-${ticket.ticketId}`, date: ticket.ticketCreatedAt,

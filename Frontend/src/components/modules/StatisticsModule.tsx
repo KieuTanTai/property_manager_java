@@ -13,6 +13,7 @@ import {premiseApi} from "@/api/premise"
 import type {LocationModel, PremiseModel, PremiseStatus} from "@/types/premise"
 import {loadCursorPages} from "@/utils/pagination"
 import type {DistributionListProps, KpiCardProps, SectionHeadingProps} from "@/types/componentProps"
+import {invoiceDueMonth, invoiceIsOverdue, invoiceReceivedAmount, invoiceReceivedAt, invoiceReceivedMonth} from "@/scripts/finance"
 
 // ─── Statistics Module ────────────────────────────────────────────────────────
 
@@ -151,20 +152,23 @@ export function StatisticsModule() {
         const controller = new AbortController()
         setAnalyticsLoading(true)
         setAnalyticsError(null)
-        void Promise.all([
+        void Promise.allSettled([
             loadCursorPages((cursor, signal) => contractApi.contracts(cursor, signal), controller.signal),
             loadCursorPages((cursor, signal) => contractApi.invoices(cursor, signal), controller.signal),
             loadCursorPages((cursor, signal) => contractApi.violations(cursor, undefined, signal), controller.signal),
             premiseApi.getPremise(controller.signal),
-        ]).then(([contractItems, invoiceItems, violationItems, premiseItems]) => {
+        ]).then(([contractsResult, invoicesResult, violationsResult, premisesResult]) => {
             if (controller.signal.aborted) return
-            setContractModels(contractItems)
-            setInvoiceModels(invoiceItems)
-            setViolationModels(violationItems)
-            setPremises(premiseItems)
-        }).catch((cause: unknown) => {
-            if (!controller.signal.aborted) {
-                setAnalyticsError(cause instanceof Error ? cause.message : "Không thể tải dữ liệu thống kê.")
+            setContractModels(contractsResult.status === "fulfilled" ? contractsResult.value : [])
+            setInvoiceModels(invoicesResult.status === "fulfilled" ? invoicesResult.value : [])
+            setViolationModels(violationsResult.status === "fulfilled" ? violationsResult.value : [])
+            setPremises(premisesResult.status === "fulfilled" ? premisesResult.value : [])
+            const failedSources = [contractsResult, invoicesResult, violationsResult, premisesResult]
+                .filter((result) => result.status === "rejected").length
+            if (failedSources > 0) {
+                setAnalyticsError(failedSources === 4
+                    ? "Không tải được dữ liệu thống kê từ các dịch vụ."
+                    : `Một số dữ liệu thống kê chưa tải được (${failedSources} dịch vụ); các số liệu còn lại vẫn được hiển thị.`)
             }
         }).finally(() => {
             if (!controller.signal.aborted) setAnalyticsLoading(false)
@@ -296,9 +300,13 @@ export function StatisticsModule() {
         resolved: violation.violationIsResolved,
     }))
 
-    const invoicePaid = INVOICES.filter((invoice) => invoice.status === "paid").reduce((sum, invoice) => sum + invoice.totalAmount, 0)
+    const invoicePaid = invoiceModels.reduce((sum, invoice) => sum + invoiceReceivedAmount(invoice), 0)
     const invoiceUnpaid = INVOICES.filter((invoice) => invoice.status !== "paid").reduce((sum, invoice) => sum + invoice.totalAmount, 0)
-    const totalRevenue = invoicePaid
+    const currentYear = new Date().getFullYear()
+    const annualRevenue = invoiceModels.reduce((sum, invoice) => {
+        const paidAt = invoiceReceivedAt(invoice)
+        return paidAt?.slice(0, 4) === String(currentYear) ? sum + invoiceReceivedAmount(invoice) : sum
+    }, 0)
 
     const contractsByStatus = [
         {
@@ -350,26 +358,32 @@ export function StatisticsModule() {
     const violationUnresolved = VIOLATIONS.filter((v) => !v.resolved).length
     const totalPenalty = VIOLATIONS.reduce((s, v) => s + v.penaltyAmount, 0)
 
-    const monthKey = (date: string) => {
-        const parsed = new Date(date)
-        return Number.isNaN(parsed.valueOf()) ? "unknown" : `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, "0")}`
-    }
-    const monthLabel = (key: string) => key === "unknown" ? "Không rõ ngày" : new Intl.DateTimeFormat("vi-VN", {
+    const monthLabel = (key: string) => new Intl.DateTimeFormat("vi-VN", {
         month: "short",
         year: "numeric"
     }).format(new Date(`${key}-01T00:00:00`))
-    const monthKeys = (dates: string[]) => [...new Set(dates.map(monthKey))].sort().reverse().slice(0, 9).reverse()
-    const monthlyRevenue = monthKeys(invoiceModels.map((invoice) => invoice.invoicePaymentDate)).map((key) => {
-        const monthInvoices = invoiceModels.filter((invoice) => monthKey(invoice.invoicePaymentDate) === key)
+    const monthKeys = (keys: Array<string | null>) => [...new Set(keys.filter((key): key is string => key !== null))]
+        .sort().reverse().slice(0, 9).reverse()
+    const revenueMonthKeys = monthKeys([
+        ...invoiceModels.map(invoiceReceivedMonth),
+        ...invoiceModels.map(invoiceDueMonth),
+    ])
+    const monthlyRevenue = revenueMonthKeys.map((key) => {
+        const receivedInvoices = invoiceModels.filter((invoice) => invoiceReceivedMonth(invoice) === key)
+        const dueMonthInvoices = invoiceModels.filter((invoice) => invoiceDueMonth(invoice) === key)
         return {
             month: monthLabel(key),
-            doanhThu: monthInvoices.filter((invoice) => invoice.invoiceStatus === "Paid").reduce((sum, invoice) => sum + (invoice.invoiceTotalAmount ?? 0), 0),
-            soHoaDon: monthInvoices.length,
-            quaHan: monthInvoices.filter((invoice) => invoice.invoiceStatus === "Overdue").length,
+            doanhThu: receivedInvoices.reduce((sum, invoice) => sum + invoiceReceivedAmount(invoice), 0),
+            soHoaDon: dueMonthInvoices.length,
+            quaHan: dueMonthInvoices.filter((invoice) => invoiceIsOverdue(invoice)).length,
         }
     })
-    const monthlyContracts = monthKeys(contractModels.map((contract) => contract.contractCreatedAt)).map((key) => {
-        const monthContracts = contractModels.filter((contract) => monthKey(contract.contractCreatedAt) === key)
+    const monthlyContracts = monthKeys(contractModels.map((contract) => {
+        const createdAt = contract.contractCreatedAt
+        if (!createdAt) return null
+        return `${createdAt.slice(0, 7)}`
+    })).map((key) => {
+        const monthContracts = contractModels.filter((contract) => contract.contractCreatedAt?.slice(0, 7) === key)
         return {
             month: monthLabel(key),
             total: monthContracts.length,
@@ -377,8 +391,11 @@ export function StatisticsModule() {
             pending: monthContracts.filter((contract) => contract.contractStatus === "PendingApproval" || contract.contractStatus === "PendingSignature").length,
         }
     })
-    const monthlyViolations = monthKeys(violationModels.map((violation) => violation.violationDate)).map((key) => {
-        const monthViolations = violationModels.filter((violation) => monthKey(violation.violationDate) === key)
+    const monthlyViolations = monthKeys(violationModels.map((violation) => {
+        const date = violation.violationDate
+        return date ? date.slice(0, 7) : null
+    })).map((key) => {
+        const monthViolations = violationModels.filter((violation) => violation.violationDate?.slice(0, 7) === key)
         return {
             month: monthLabel(key),
             soLuong: monthViolations.length,
@@ -529,7 +546,7 @@ export function StatisticsModule() {
                     <div className="grid grid-cols-4 gap-4">
                         <KPICard
                             label="Doanh thu năm"
-                            value={formatCompactNumber(totalRevenue)}
+                            value={formatCompactNumber(annualRevenue)}
                             sub="Từ hóa đơn đã thanh toán"
                             color="bg-blue-500"
                         />
@@ -557,14 +574,14 @@ export function StatisticsModule() {
                         <div
                             className="col-span-2 bg-white rounded-2xl border border-gray-100 p-6 shadow-[0_1px_3px_rgba(0,0,0,0.04)]">
                             <SectionHeading
-                                title="Doanh thu hóa đơn theo tháng"
-                                sub="Theo ngày thanh toán trong dữ liệu hiện có"
+                                title="Doanh thu và hóa đơn theo tháng"
+                                sub="Doanh thu theo ngày thu; số hóa đơn theo hạn thanh toán"
                             />
                             <div
                                 className="grid grid-cols-4 bg-gray-50 px-4 py-2.5 rounded-lg text-xs font-semibold text-gray-400 uppercase tracking-wide">
                                 <span>Tháng</span>
                                 <span className="text-right">Doanh thu</span>
-                                <span className="text-right">Số hóa đơn</span>
+                                <span className="text-right">Đến hạn</span>
                                 <span className="text-right">Quá hạn</span>
                             </div>
                             <div className="divide-y divide-gray-100">
