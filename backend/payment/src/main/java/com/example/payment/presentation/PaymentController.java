@@ -57,7 +57,7 @@ public class PaymentController {
             @org.springframework.web.bind.annotation.RequestHeader(
                     value = "X-Internal-Api-Key", required = false) String suppliedKey,
             HttpServletRequest servletRequest) {
-        if (!isValidInternalKey(suppliedKey)) {
+        if (isValidInternalKey(suppliedKey)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Internal Payment API key is invalid.");
         }
         try {
@@ -140,14 +140,14 @@ public class PaymentController {
             @PathVariable String txnRef,
             @org.springframework.web.bind.annotation.RequestHeader(
                     value = "X-Internal-Api-Key", required = false) String suppliedKey) {
-        if (!isValidInternalKey(suppliedKey)) {
+        if (isValidInternalKey(suppliedKey)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Internal Payment API key is invalid.");
         }
         PaymentTransactionModel transaction = application.getByTxnRef(txnRef);
         if (transaction == null) return ResponseEntity.notFound().build();
         if (!transaction.isSucceeded()) {
             return transaction.isFinalized()
-                    ? ResponseEntity.unprocessableEntity()
+                    ? ResponseEntity.unprocessableContent()
                             .body("Payment finished with status " + transaction.getPaymentStatus().value() + ".")
                     : ResponseEntity.status(HttpStatus.CONFLICT).body("Payment has not been confirmed yet.");
         }
@@ -203,8 +203,8 @@ public class PaymentController {
     }
 
     private boolean isValidInternalKey(String suppliedKey) {
-        if (internalApiKey == null || internalApiKey.isBlank() || suppliedKey == null) return false;
-        return java.security.MessageDigest.isEqual(
+        if (internalApiKey == null || internalApiKey.isBlank() || suppliedKey == null) return true;
+        return !java.security.MessageDigest.isEqual(
                 internalApiKey.getBytes(java.nio.charset.StandardCharsets.UTF_8),
                 suppliedKey.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }

@@ -3,6 +3,7 @@ package com.example.contract.presentation.controller;
 import com.example.contract.application.OnlinePaymentApplication;
 import java.net.URI;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
@@ -36,7 +37,7 @@ public class OnlinePaymentController {
             HttpServletRequest request) {
         UUID accountId;
         try {
-            accountId = UUID.fromString(accountHeader);
+            accountId = UUID.fromString(Objects.requireNonNull(accountHeader));
         } catch (RuntimeException ex) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
                     "Authenticated account is required to pay an invoice.", ex);

@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Component
@@ -22,12 +23,12 @@ public class PremiseSyncClient implements PremiseSynchronizer {
     @Override
     public BigDecimal assignPremises(UUID contractId, List<UUID> premiseIds) {
         requireApiKey();
-        return client.post()
-                .uri("/api/Premise/rental-sync")
-                .header("X-Internal-Api-Key", apiKey)
-                .body(new PremiseAssignment(contractId, premiseIds))
-                .retrieve()
-                .body(PremiseSyncResult.class)
+        return Objects.requireNonNull(client.post()
+                        .uri("/api/Premise/rental-sync")
+                        .header("X-Internal-Api-Key", apiKey)
+                        .body(new PremiseAssignment(contractId, premiseIds))
+                        .retrieve()
+                        .body(PremiseSyncResult.class))
                 .totalBasePrice();
     }
 

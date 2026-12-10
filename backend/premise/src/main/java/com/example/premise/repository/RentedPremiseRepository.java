@@ -13,4 +13,16 @@ public interface RentedPremiseRepository extends JpaRepository<RentedPremiseMode
 
     @Query("select count(r) > 0 from RentedPremiseModel r where r.id.premiseId = :premiseId")
     boolean existsByPremiseId(@Param("premiseId") UUID premiseId);
+
+    @Query(value = """
+            select count(*)
+            from rented_premise rp
+            join contract c on c.contract_id = rp.rented_premise_contract_id
+            where rp.rented_premise_premise_id = :premiseId
+              and rp.rented_premise_contract_id <> :contractId
+              and c.contract_status in ('pending_approval', 'pending_signature', 'signed')
+            """, nativeQuery = true)
+    long countOtherActiveContractsForPremise(
+            @Param("premiseId") UUID premiseId,
+            @Param("contractId") UUID contractId);
 }

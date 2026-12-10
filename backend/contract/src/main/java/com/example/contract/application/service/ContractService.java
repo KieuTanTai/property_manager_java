@@ -67,9 +67,7 @@ public class ContractService implements ContractUseCase {
             validateDetail(detail, invoice.getInvoiceId());
         }
         MonthlyInvoiceModel saved = invoices.save(invoice);
-        for (InvoiceDetailModel detail : invoiceDetails) {
-            details.save(detail);
-        }
+        details.saveAll(invoiceDetails);
         return invoices.findById(saved.getInvoiceId()).orElse(saved);
     }
 

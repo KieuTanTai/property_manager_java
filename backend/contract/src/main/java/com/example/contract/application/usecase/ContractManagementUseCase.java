@@ -2,6 +2,7 @@ package com.example.contract.application.usecase;
 
 import com.example.contract.model.*;
 import com.example.shared.enums.EReceiptPaymentMethod;
+import org.springframework.modulith.NamedInterface;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -10,6 +11,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+@NamedInterface
 public interface ContractManagementUseCase {
 
     List<ContractModel> getContracts(UUID cursor, int pageSize, EContractStatus status);

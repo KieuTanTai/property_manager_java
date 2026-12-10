@@ -1,5 +1,5 @@
 spring.application.name=payment
-server.port=${PAYMENT_HTTP_PORT:5144}
+server.port=${PAYMENT_HTTPS_PORT:7093}
 spring.datasource.url=${PAYMENT_DATABASE_URL:${CONTRACT_DATABASE_URL:}}
 spring.datasource.username=${PAYMENT_DATABASE_USERNAME:${CONTRACT_DATABASE_USERNAME:root}}
 spring.datasource.password=${PAYMENT_DATABASE_PASSWORD:${CONTRACT_DATABASE_PASSWORD:}}
@@ -14,5 +14,6 @@ vnpay.callback-url=${VNPAY_CALLBACK_URL:}
 vnpay.caller-result-url=${VNPAY_CALLER_RESULT_URL:}
 vnpay.version=${VNPAY_VERSION:2.1.0}
 vnpay.order-type=${VNPAY_ORDER_TYPE:other}
+vnpay.local-simulate-pending-return=${VNPAY_LOCAL_SIMULATE_PENDING_RETURN:false}
 frontend.base-url=${FRONTEND_BASE_URL:https://localhost:8443}
 internal-api.key=${INTERNAL_API_KEY:}

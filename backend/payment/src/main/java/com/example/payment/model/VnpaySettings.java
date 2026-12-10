@@ -10,5 +10,6 @@ public record VnpaySettings(
         String callbackUrl,
         String callerResultUrl,
         String version,
-        String orderType) {
+        String orderType,
+        boolean localSimulatePendingReturn) {
 }

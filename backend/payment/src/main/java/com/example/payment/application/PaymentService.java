@@ -199,7 +199,14 @@ public class PaymentService {
         }
 
         String responseCode = queryValue(query, "vnp_ResponseCode");
-        boolean succeeded = responseCode == null || "00".equals(responseCode);
+        String transactionStatusCode = queryValue(query, "vnp_TransactionStatus");
+        boolean gatewaySucceeded = "00".equals(responseCode)
+                && (transactionStatusCode == null || "00".equals(transactionStatusCode));
+        boolean pending = isPendingStatus(responseCode) || isPendingStatus(transactionStatusCode);
+        boolean noFailureStatus = isSuccessOrPendingStatus(responseCode)
+                && isSuccessOrPendingStatus(transactionStatusCode);
+        boolean succeeded = gatewaySucceeded
+                || (settings.localSimulatePendingReturn() && pending && noFailureStatus);
         LocalDateTime payDate = null;
         if (succeeded) {
             String payDateText = queryValue(query, "vnp_PayDate");
@@ -213,7 +220,7 @@ public class PaymentService {
                 queryValue(query, "vnp_BankCode"),
                 queryValue(query, "vnp_BankTranNo"),
                 responseCode,
-                queryValue(query, "vnp_TransactionStatus"),
+                transactionStatusCode,
                 queryValue(query, "vnp_CardType"),
                 orderInfo == null ? transaction.getPaymentOrderInfo() : orderInfo,
                 payDate);
@@ -330,6 +337,14 @@ public class PaymentService {
     private static String queryValue(MultiValueMap<String, String> query, String key) {
         String value = query.getFirst(key);
         return value == null || value.isBlank() ? null : value;
+    }
+
+    private static boolean isPendingStatus(String status) {
+        return INCOMPLETE_STATUS.equals(status) || PROCESSING_STATUS.equals(status);
+    }
+
+    private static boolean isSuccessOrPendingStatus(String status) {
+        return status == null || "00".equals(status) || isPendingStatus(status);
     }
 
     private static LocalDateTime parseBrowserReturnPayDate(String payDateText) {

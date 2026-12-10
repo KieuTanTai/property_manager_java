@@ -313,6 +313,8 @@ public class PremiseService implements PremiseUseCase {
         }
         rented.stream()
                 .filter(premise -> premise.getPremiseStatus() != EPremiseStatus.DELETED)
+                .filter(premise -> rentals.countOtherActiveContractsForPremise(
+                        premise.getPremiseId(), contractId) == 0)
                 .forEach(premise -> premise.setPremiseStatus(EPremiseStatus.AVAILABLE));
     }
 
@@ -372,9 +374,17 @@ public class PremiseService implements PremiseUseCase {
             return;
         }
         List<PremiseModel> linkedPremises = premises.findAllById(ids);
+        if (status == EPremiseStatus.AVAILABLE) {
+            linkedPremises.stream()
+                    .filter(premise -> premise.getPremiseStatus() != EPremiseStatus.MAINTENANCE
+                            && premise.getPremiseStatus() != EPremiseStatus.DELETED)
+                    .filter(premise -> rentals.countOtherActiveContractsForPremise(
+                            premise.getPremiseId(), contractId) == 0)
+                    .forEach(premise -> premise.setPremiseStatus(EPremiseStatus.AVAILABLE));
+            return;
+        }
         List<UUID> leavingAvailability = linkedPremises.stream()
-                .filter(premise -> premise.getPremiseStatus() == EPremiseStatus.AVAILABLE
-                        && status != EPremiseStatus.AVAILABLE)
+                .filter(premise -> premise.getPremiseStatus() == EPremiseStatus.AVAILABLE)
                 .map(PremiseModel::getPremiseId)
                 .toList();
         linkedPremises.stream()
