@@ -306,14 +306,26 @@ public class PremiseService implements PremiseUseCase {
         if (contractRentals.isEmpty()) {
             throw notFound("No premises to release for contract " + contractId + ".");
         }
-        List<PremiseModel> rented = premises.findAllById(
-                contractRentals.stream().map(rental -> rental.getId().getPremiseId()).toList());
+        List<UUID> premiseIds = contractRentals.stream()
+                .map(rental -> rental.getId().getPremiseId()).distinct().toList();
+        List<UUID> premisesWithOtherActiveContracts = premiseIds.stream()
+                .filter(premiseId -> rentals.hasOtherActiveContract(premiseId, contractId) == 1)
+                .toList();
+        List<PremiseModel> rented = premises.findAllById(premiseIds);
         if (rented.isEmpty()) {
             throw notFound("No premises found to release for contract " + contractId + ".");
         }
+        List<UUID> releasedPremiseIds = rented.stream()
+                .filter(premise -> premise.getPremiseStatus() != EPremiseStatus.DELETED)
+                .filter(premise -> !premisesWithOtherActiveContracts.contains(premise.getPremiseId()))
+                .filter(premise -> premise.getPremiseStatus() != EPremiseStatus.AVAILABLE)
+                .map(PremiseModel::getPremiseId)
+                .toList();
         rented.stream()
                 .filter(premise -> premise.getPremiseStatus() != EPremiseStatus.DELETED)
+                .filter(premise -> !premisesWithOtherActiveContracts.contains(premise.getPremiseId()))
                 .forEach(premise -> premise.setPremiseStatus(EPremiseStatus.AVAILABLE));
+        invalidateChatbotPremises(releasedPremiseIds);
     }
 
     @Override
@@ -377,11 +389,26 @@ public class PremiseService implements PremiseUseCase {
                         && status != EPremiseStatus.AVAILABLE)
                 .map(PremiseModel::getPremiseId)
                 .toList();
+        List<UUID> premisesWithOtherActiveContracts = status == EPremiseStatus.AVAILABLE
+                ? ids.stream().distinct()
+                        .filter(premiseId -> rentals.hasOtherActiveContract(premiseId, contractId) == 1)
+                        .toList()
+                : List.of();
         linkedPremises.stream()
                 .filter(premise -> premise.getPremiseStatus() != EPremiseStatus.MAINTENANCE
                         && premise.getPremiseStatus() != EPremiseStatus.DELETED)
+                .filter(premise -> status != EPremiseStatus.AVAILABLE
+                        || !premisesWithOtherActiveContracts.contains(premise.getPremiseId()))
                 .forEach(premise -> premise.setPremiseStatus(status));
-        invalidateChatbotPremises(leavingAvailability);
+        List<UUID> premiseIdsToInvalidate = new java.util.ArrayList<>(leavingAvailability);
+        if (status == EPremiseStatus.AVAILABLE) {
+            linkedPremises.stream()
+                    .filter(premise -> !premisesWithOtherActiveContracts.contains(premise.getPremiseId()))
+                    .filter(premise -> premise.getPremiseStatus() == EPremiseStatus.AVAILABLE)
+                    .map(PremiseModel::getPremiseId)
+                    .forEach(premiseIdsToInvalidate::add);
+        }
+        invalidateChatbotPremises(premiseIdsToInvalidate.stream().distinct().toList());
     }
 
     private void ensurePremiseExists(UUID id) {

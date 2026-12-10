@@ -6,6 +6,7 @@ import com.example.contract.model.*;
 import com.example.contract.presentation.dto.*;
 import com.example.shared.enums.EReceiptPaymentMethod;
 import com.example.shared.persistence.record.RecordBaseCursorPage;
+import org.springframework.beans.factory.annotation.Value;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -29,12 +30,15 @@ public class ContractController {
 
     private final ContractManagementUseCase contractUseCases;
     private final ConsultationRateLimiter consultationRateLimiter;
+    private final String internalApiKey;
 
     public ContractController(
             ContractManagementUseCase contractUseCases,
-            ConsultationRateLimiter consultationRateLimiter) {
+            ConsultationRateLimiter consultationRateLimiter,
+            @Value("${internal-api.key:}") String internalApiKey) {
         this.contractUseCases = contractUseCases;
         this.consultationRateLimiter = consultationRateLimiter;
+        this.internalApiKey = internalApiKey;
     }
 
     @GetMapping({"/contracts", "/Contract"})
@@ -101,6 +105,22 @@ public class ContractController {
             @PathVariable UUID id,
             @RequestParam LocalDateTime terminationDate) {
         return ContractApiMapper.from(contractUseCases.terminateContract(id, terminationDate));
+    }
+
+    @PostMapping({"/{id}/customer-pending-action", "/Contract/{id}/customer-pending-action"})
+    public ContractDto handleCustomerPendingContractAction(
+            @PathVariable UUID id,
+            @Valid @RequestBody CustomerPendingContractActionRequest request,
+            @RequestHeader(value = "X-Authenticated-Account-Id", required = false) UUID accountId,
+            @RequestHeader(value = "X-Internal-Gateway-Key", required = false) String suppliedKey) {
+        if (internalApiKey.isBlank() || !internalApiKey.equals(suppliedKey)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        }
+        if (accountId == null || new UUID(0, 0).equals(accountId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A valid account id is required.");
+        }
+        return ContractApiMapper.from(contractUseCases.handleCustomerPendingContractAction(
+                id, accountId, request.action()));
     }
 
     @GetMapping({"/regulations", "/Regulation"})

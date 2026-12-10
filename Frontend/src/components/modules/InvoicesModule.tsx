@@ -38,6 +38,10 @@ function defaultInvoiceDueDate(paymentDate: string) {
     return toLocalDateInput(dueDate)
 }
 
+function toLocalDateTime(value: string) {
+    return value.includes("T") ? value : `${value}T00:00:00`
+}
+
 export function InvoicesModule({roleCodes = [], permissionCodes = [], accountId, ownOnly = false}: InvoicesModuleProps) {
     const can = (permission: string) => hasPermission(permissionCodes, permission, roleCodes)
     const canAny = (...permissions: string[]) => hasAnyPermissionForRole(permissionCodes, roleCodes, ...permissions)
@@ -299,6 +303,8 @@ export function InvoicesModule({roleCodes = [], permissionCodes = [], accountId,
             const created = await contractApi.createInvoice({
                 invoiceId: createUuidV7(),
                 contractId: invoiceForm.contractId,
+                paymentDate: toLocalDateTime(invoiceForm.paymentDate),
+                dueDate: toLocalDateTime(invoiceForm.dueDate),
                 totalAmount,
                 status: "Unpaid",
                 details: invoiceDetails,
@@ -334,6 +340,8 @@ export function InvoicesModule({roleCodes = [], permissionCodes = [], accountId,
         await runMutation(async () => {
             await contractApi.updateInvoice(selected.invoiceId, {
                 contractId: invoiceForm.contractId,
+                paymentDate: toLocalDateTime(invoiceForm.paymentDate),
+                dueDate: toLocalDateTime(invoiceForm.dueDate),
                 totalAmount: selected.invoiceTotalAmount ?? 0,
                 status: invoiceForm.status.replace(/^\w/, (letter) => letter.toUpperCase()) as MonthlyInvoiceModel["invoiceStatus"],
                 details: details.filter((detail) => detail.invoiceDetailInvoiceId === selected.invoiceId).map((detail) => ({
@@ -440,6 +448,8 @@ export function InvoicesModule({roleCodes = [], permissionCodes = [], accountId,
         await runMutation(async () => {
             await contractApi.updateInvoice(selected.invoiceId, {
                 contractId: selected.invoiceContractId,
+                paymentDate: selected.invoicePaymentDate,
+                dueDate: selected.invoiceDueDate,
                 totalAmount: total,
                 status: selected.invoiceStatus.replace(/^\w/, (letter) => letter.toUpperCase()) as MonthlyInvoiceModel["invoiceStatus"],
                 details: nextDetails.map((detail) => ({

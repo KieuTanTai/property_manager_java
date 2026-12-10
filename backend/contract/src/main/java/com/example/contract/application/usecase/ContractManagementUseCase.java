@@ -25,6 +25,8 @@ public interface ContractManagementUseCase {
             LocalDateTime premiseReturnDate, EContractStatus status,
             LocalDateTime terminationDate, List<UUID> regulationIds);
 
+    ContractModel handleCustomerPendingContractAction(UUID contractId, UUID accountId, String action);
+
     ContractModel terminateContract(UUID id, LocalDateTime terminationDate);
 
     List<RegulationModel> getRegulations(UUID cursor, int pageSize, Boolean active);

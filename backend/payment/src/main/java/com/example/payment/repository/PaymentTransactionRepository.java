@@ -36,6 +36,7 @@ public interface PaymentTransactionRepository extends JpaRepository<PaymentTrans
     @Query("""
             update PaymentTransactionModel payment
             set payment.paymentStatus = :status,
+                payment.paymentAmount = :settledAmount,
                 payment.paymentGatewayTransactionNumber = :gatewayTransactionNumber,
                 payment.paymentBankCode = :bankCode,
                 payment.paymentBankTranNo = :bankTranNo,
@@ -51,6 +52,7 @@ public interface PaymentTransactionRepository extends JpaRepository<PaymentTrans
             """)
     int settleByTxnRef(
             @Param("txnRef") String txnRef,
+            @Param("settledAmount") java.math.BigDecimal settledAmount,
             @Param("status") EPaymentStatus status,
             @Param("gatewayTransactionNumber") String gatewayTransactionNumber,
             @Param("bankCode") String bankCode,

@@ -34,9 +34,12 @@ Payment should use different connection settings.
 ## Configuration
 
 `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET`, and `VNPAY_CALLBACK_URL` are required to create payment URLs.
-Never commit merchant credentials. `VNPAY_CALLBACK_URL` must be a public HTTPS URL for
-`/api/payment/return`; configure the VNPAY IPN URL separately as `/api/payment/ipn`.
-`VNPAY_CALLER_RESULT_URL` should point to the public Gateway route `/api/invoice/payment-result`.
+Never commit merchant credentials. In the Java local setup, the browser return URL defaults to
+`https://localhost:7002/api/payment/return` and is routed by Gateway to Payment on HTTP port `5144`.
+Configure the VNPay IPN URL separately as `/api/payment/ipn`. For a public sandbox callback, set
+`VNPAY_CALLBACK_URL` to the public HTTPS Gateway URL. `VNPAY_CALLER_RESULT_URL` should point to
+`/api/invoice/payment-result` on that same Gateway URL; Gateway then forwards the result to Contract.
+Port `7093` belongs to the legacy .NET Payment service and should not be used when running the Java backend.
 
 `INTERNAL_API_KEY` must match between Contract and Payment. Contract uses it for the internal
 create-url and successful-receipt requests; Payment rejects those requests without the key.

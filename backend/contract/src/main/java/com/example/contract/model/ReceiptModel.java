@@ -106,4 +106,22 @@ public class ReceiptModel {
         receiptAmount = amount;
         receiptTransactionInfo = info;
     }
+
+    public void updateOnlinePayment(
+            UUID accountId,
+            BigDecimal amount,
+            LocalDateTime date,
+            String reference,
+            String gateway,
+            String info,
+            String bank) {
+        receiptCreatedByAccountId = accountId;
+        receiptPaymentMethod = EReceiptPaymentMethod.VN_PAY;
+        receiptAmount = amount;
+        receiptPaymentDate = date;
+        receiptTransactionReference = reference;
+        receiptGatewayTransactionNumber = gateway;
+        receiptTransactionInfo = info;
+        receiptBankName = bank;
+    }
 }

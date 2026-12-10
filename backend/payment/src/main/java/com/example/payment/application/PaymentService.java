@@ -79,11 +79,9 @@ public class PaymentService {
         if (amount == null || amount.compareTo(MIN_AMOUNT) < 0 || amount.compareTo(MAX_AMOUNT) > 0) {
             throw new IllegalArgumentException("Payment amount must be between 5000 and 1000000000 VND.");
         }
-        try {
-            amount = amount.setScale(2, RoundingMode.UNNECESSARY);
-        } catch (ArithmeticException ex) {
-            throw new IllegalArgumentException("Payment amount can have at most 2 decimal places.", ex);
-        }
+        // VND has no fractional unit. Send and persist whole-VND amounts because VNPay
+        // settles vnp_Amount in whole VND even when a legacy invoice contains fractions.
+        amount = amount.setScale(0, RoundingMode.HALF_UP);
         if (ipAddress == null || ipAddress.isBlank()) throw new IllegalArgumentException("Client ip address is required.");
         if (settings.tmnCode() == null || settings.tmnCode().isBlank()
                 || settings.hashSecret() == null || settings.hashSecret().isBlank()
@@ -97,10 +95,6 @@ public class PaymentService {
         LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
         LocalDateTime expiresAt = nowUtc.plusMinutes(PAYMENT_LIFETIME_MINUTES);
         String txnRef = nextTxnRef();
-        PaymentTransactionModel transaction = new PaymentTransactionModel(
-                invoiceId, accountId, amount, orderInfo, expiresAt);
-        transaction.setPaymentTxnRef(txnRef);
-        transaction = transactions.saveAndFlush(transaction);
 
         Map<String, String> parameters = new LinkedHashMap<>();
         parameters.put("vnp_Version", defaultValue(settings.version(), "2.1.0"));
@@ -127,8 +121,15 @@ public class PaymentService {
         String secureHash = VnpaySignatureHelper.sign(parameters, settings.hashSecret());
         String baseUrl = defaultValue(
                 settings.baseUrl(), "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html");
-        return new PaymentUrlResult(transaction,
-                baseUrl + "?" + unsignedQuery + "&vnp_SecureHash=" + secureHash);
+        String paymentUrl = baseUrl + "?" + unsignedQuery + "&vnp_SecureHash=" + secureHash;
+
+        // Only record an attempt after the checkout URL was successfully assembled, matching the
+        // .NET flow and avoiding orphaned Pending rows when VNPAY configuration/signing is invalid.
+        PaymentTransactionModel transaction = new PaymentTransactionModel(
+                invoiceId, accountId, amount, orderInfo, expiresAt);
+        transaction.setPaymentTxnRef(txnRef);
+        transaction = transactions.saveAndFlush(transaction);
+        return new PaymentUrlResult(transaction, paymentUrl);
     }
 
     @Transactional
@@ -147,6 +148,7 @@ public class PaymentService {
         if (!isAmountMatching(query.getFirst("vnp_Amount"), transaction.getPaymentAmount())) {
             return new IpnResult(4, "Invalid amount");
         }
+        BigDecimal settledAmount = amountFromVnp(query.getFirst("vnp_Amount"));
 
         PaymentSettlement settlement;
         try {
@@ -159,6 +161,7 @@ public class PaymentService {
         LocalDateTime nowUtc = LocalDateTime.now(ZoneOffset.UTC);
         int updated = transactions.settleByTxnRef(
                 txnRef,
+                settledAmount,
                 settlement.status(),
                 settlement.gatewayTransactionNumber(),
                 settlement.bankCode(),
@@ -174,7 +177,7 @@ public class PaymentService {
                 EPaymentStatus.SUCCEEDED);
         if (updated == 0) return new IpnResult(0, "Confirm Success");
 
-        saveSettlementOutbox(transaction, settlement);
+        saveSettlementOutbox(transaction, settlement, settledAmount);
         return new IpnResult(0, "Confirm Success");
     }
 
@@ -193,13 +196,16 @@ public class PaymentService {
         if (transaction.isFinalized() && transaction.getPaymentStatus() != EPaymentStatus.EXPIRED) {
             return transaction.isSucceeded();
         }
+        String amountText = queryValue(query, "vnp_Amount");
         if (!VnpaySignatureHelper.isValid(query, settings.hashSecret())
-                || !isAmountMatching(queryValue(query, "vnp_Amount"), transaction.getPaymentAmount())) {
+                || !isAmountMatching(amountText, transaction.getPaymentAmount())) {
             return false;
         }
+        BigDecimal settledAmount = amountFromVnp(amountText);
 
         String responseCode = queryValue(query, "vnp_ResponseCode");
-        boolean succeeded = responseCode == null || "00".equals(responseCode);
+        boolean succeeded = "00".equals(responseCode)
+                && "00".equals(queryValue(query, "vnp_TransactionStatus"));
         LocalDateTime payDate = null;
         if (succeeded) {
             String payDateText = queryValue(query, "vnp_PayDate");
@@ -219,6 +225,7 @@ public class PaymentService {
                 payDate);
         int updated = transactions.settleByTxnRef(
                 txnRef,
+                settledAmount,
                 settlement.status(),
                 settlement.gatewayTransactionNumber(),
                 settlement.bankCode(),
@@ -238,7 +245,7 @@ public class PaymentService {
                     .orElse(false);
         }
 
-        saveSettlementOutbox(transaction, settlement);
+        saveSettlementOutbox(transaction, settlement, settledAmount);
         return succeeded;
     }
     @Transactional(readOnly = true)
@@ -343,17 +350,20 @@ public class PaymentService {
             return LocalDateTime.now(ZoneOffset.UTC);
         }
     }
-    private void saveSettlementOutbox(PaymentTransactionModel transaction, PaymentSettlement settlement) {
+    private void saveSettlementOutbox(
+            PaymentTransactionModel transaction, PaymentSettlement settlement, BigDecimal settledAmount) {
         Map<String, Object> event = new LinkedHashMap<>();
-        event.put("paymentTransactionId", transaction.getPaymentTransactionId());
-        event.put("paymentInvoiceId", transaction.getPaymentInvoiceId());
-        event.put("paymentAccountId", transaction.getPaymentAccountId());
-        event.put("paymentAmount", transaction.getPaymentAmount());
-        event.put("status", settlement.status().value());
-        event.put("payDate", settlement.payDate());
-        event.put("gatewayTransactionNumber", settlement.gatewayTransactionNumber());
-        event.put("bankCode", settlement.bankCode());
-        event.put("orderInfo", settlement.orderInfo());
+        event.put("PaymentTransactionId", transaction.getPaymentTransactionId());
+        event.put("PaymentInvoiceId", transaction.getPaymentInvoiceId());
+        event.put("PaymentAccountId", transaction.getPaymentAccountId());
+        event.put("PaymentAmount", settledAmount);
+        // System.Text.Json serializes this enum as its numeric ordinal in the .NET outbox.
+        event.put("Status", settlement.status().ordinal());
+        event.put("PayDate", settlement.payDate() == null
+                ? null : settlement.payDate().atOffset(ZoneOffset.UTC));
+        event.put("GatewayTransactionNumber", settlement.gatewayTransactionNumber());
+        event.put("BankCode", settlement.bankCode());
+        event.put("OrderInfo", settlement.orderInfo());
         outbox.save(new PaymentOutboxModel(
                 transaction.getPaymentTransactionId(),
                 transaction.getPaymentInvoiceId(),
@@ -403,10 +413,17 @@ public class PaymentService {
     private static boolean isAmountMatching(String amountText, BigDecimal paymentAmount) {
         if (amountText == null) return false;
         try {
-            return new BigDecimal(amountText).movePointLeft(2).compareTo(paymentAmount) == 0;
+            // Legacy attempts can contain fractional VND, although VNPay returns whole VND.
+            // Accept only a sub-VND difference and persist the actual amount from VNPay.
+            return new BigDecimal(amountText).movePointLeft(2)
+                    .subtract(paymentAmount).abs().compareTo(BigDecimal.ONE) < 0;
         } catch (NumberFormatException ex) {
             return false;
         }
+    }
+
+    private static BigDecimal amountFromVnp(String amountText) {
+        return new BigDecimal(amountText).movePointLeft(2);
     }
 
     private static String nextTxnRef() {

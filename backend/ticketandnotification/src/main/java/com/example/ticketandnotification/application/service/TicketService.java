@@ -3,6 +3,7 @@ package com.example.ticketandnotification.application.service;
 import com.example.shared.enums.ETicketType;
 import com.example.ticketandnotification.application.usecase.TicketUseCase;
 import com.example.ticketandnotification.application.dto.TicketDtos.CreateTicketRequest;
+import com.example.ticketandnotification.application.dto.TicketDtos.CustomerContractEndRequest;
 import com.example.ticketandnotification.application.dto.TicketDtos.TicketResponse;
 import com.example.ticketandnotification.application.dto.TicketDtos.UpdateTicketRequest;
 import com.example.ticketandnotification.model.TicketModel;
@@ -119,6 +120,29 @@ public class TicketService implements TicketUseCase {
         List<TicketModel> saved = tickets.saveAll(updates);
         saved.forEach(this::publishUpdated);
         return saved.size();
+    }
+
+    @Override
+    @Transactional
+    public TicketResponse createCustomerContractEndRequest(
+            CustomerContractEndRequest request, UUID accountId) {
+        requireId(accountId, "A valid authenticated account id is required.");
+        requireId(request.contractId(), "A valid contract id is required.");
+        if (!"Cancel".equals(request.action()) && !"Terminate".equals(request.action())) {
+            throw badRequest("Contract request action must be Cancel or Terminate.");
+        }
+
+        String actionText = "Terminate".equals(request.action())
+                ? "yêu cầu chấm dứt hợp đồng" : "yêu cầu hủy hợp đồng";
+        String reason = request.message() == null ? "" : request.message().trim();
+        String content = request.contractId() + " - " + actionText + " \nlý do: " + reason;
+        if (content.length() > 255) {
+            throw badRequest("Lý do yêu cầu quá dài.");
+        }
+
+        TicketModel ticket = tickets.save(new TicketModel(accountId, content, ETicketType.Complaint));
+        publishCreated(ticket);
+        return TicketResponse.from(ticket);
     }
 
     private void publishCreated(TicketModel ticket) {

@@ -50,6 +50,8 @@ export function ContractsModule({
                                     readOnly = false,
                                     canCreate = !readOnly,
                                     canUpdate = !readOnly,
+                                    canSign = false,
+                                    canCancel = false,
                                     ownOnly = readOnly
                                 }: ContractsModuleProps) {
     const [contracts, setContracts] = useState<ContractModel[]>([])
@@ -218,6 +220,24 @@ export function ContractsModule({
             premiseIds: []
         })
         setEditing(true)
+    }
+    const handleCustomerAction = async (action: "Sign" | "Cancel") => {
+        if (!selected || selected.contractStatus !== "PendingSignature") return
+        setSaving(true)
+        setError(null)
+        setNotice(null)
+        try {
+            const updated = await contractApi.customerPendingAction(selected.contractId, action)
+            setSelected(updated)
+            setContracts((current) => current.map((item) =>
+                item.contractId === updated.contractId ? updated : item,
+            ))
+            setNotice(action === "Sign" ? "Bạn đã ký hợp đồng." : "Bạn đã hủy hợp đồng.")
+        } catch (cause) {
+            setError(cause instanceof Error ? cause.message : "Không thể cập nhật trạng thái hợp đồng.")
+        } finally {
+            setSaving(false)
+        }
     }
     const toggleRegulation = (id: string) => setForm((current) => ({
         ...current,
@@ -557,6 +577,8 @@ export function ContractsModule({
                     </button>
                 </div>
             </ProcessingForm> : <div>
+                {error && <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+                {notice && <div role="status" className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{notice}</div>}
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                     <div><p className="text-xs text-slate-500">Contract ID</p><p
                         className="break-all font-mono text-sm">{selected.contractId}</p></div>
@@ -613,6 +635,14 @@ export function ContractsModule({
                 </div>
                 <div className="mt-5 flex justify-end gap-2">
                     <button className={`${button} border border-slate-200`} onClick={() => setModal(null)}>Đóng</button>
+                    {ownOnly && accountId?.toLowerCase() === selected.contractAccountId.toLowerCase()
+                        && selected.contractStatus === "PendingSignature" && canCancel &&
+                        <button className={`${button} border border-red-200 text-red-700`} disabled={saving}
+                                onClick={() => void handleCustomerAction("Cancel")}>{saving ? "Đang xử lý..." : "Hủy hợp đồng"}</button>}
+                    {ownOnly && accountId?.toLowerCase() === selected.contractAccountId.toLowerCase()
+                        && selected.contractStatus === "PendingSignature" && canSign &&
+                        <button className={`${button} bg-blue-600 text-white`} disabled={saving}
+                                onClick={() => void handleCustomerAction("Sign")}>{saving ? "Đang xử lý..." : "Ký hợp đồng"}</button>}
                     {canUpdate && canEditContract(selected) &&
                         <button className={`${button} bg-blue-600 text-white`} onClick={startEdit}>Chỉnh sửa</button>}
                 </div>

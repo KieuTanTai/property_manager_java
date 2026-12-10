@@ -2,6 +2,7 @@ package com.example.ticketandnotification.application.usecase;
 
 import com.example.shared.enums.ETicketType;
 import com.example.ticketandnotification.application.dto.TicketDtos.CreateTicketRequest;
+import com.example.ticketandnotification.application.dto.TicketDtos.CustomerContractEndRequest;
 import com.example.ticketandnotification.application.dto.TicketDtos.TicketResponse;
 import com.example.ticketandnotification.application.dto.TicketDtos.UpdateTicketRequest;
 import java.util.List;
@@ -19,4 +20,5 @@ public interface TicketUseCase {
     int createBatch(List<CreateTicketRequest> requests);
     TicketResponse update(UpdateTicketRequest request);
     int updateBatch(List<UpdateTicketRequest> requests);
+    TicketResponse createCustomerContractEndRequest(CustomerContractEndRequest request, UUID accountId);
 }

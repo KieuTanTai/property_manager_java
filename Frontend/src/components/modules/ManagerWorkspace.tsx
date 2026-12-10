@@ -438,6 +438,8 @@ export function ManagerWorkspace({
                         <ContractsModule accountId={accountId} readOnly={!can(PERMISSIONS.contractUpdate)}
                                          canCreate={can(PERMISSIONS.contractCreate)}
                                          canUpdate={can(PERMISSIONS.contractUpdate)}
+                                         canSign={can(PERMISSIONS.contractSign)}
+                                         canCancel={can(PERMISSIONS.contractCancel)}
                                          ownOnly={canViewOwnContracts && !can(PERMISSIONS.contractReadList)}/>}
                     {currentActive === "invoices" &&
                         <InvoicesModule roleCodes={roleCodes} permissionCodes={permissionCodes} accountId={accountId}

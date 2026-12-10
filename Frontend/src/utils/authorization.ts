@@ -23,6 +23,8 @@ export const PERMISSIONS = {
     premiseStatusUpdate: "PREMISE_STATUS_UPDATE",
     contractReadList: "CONTRACT_READ_LIST",
     contractReadOwn: "CONTRACT_READ_OWN",
+    contractSign: "CONTRACT_SIGN",
+    contractCancel: "CONTRACT_CANCEL",
     contractCreate: "CONTRACT_CREATE",
     contractUpdate: "CONTRACT_UPDATE",
     contractRegulationRead: "CONTRACT_REGULATION_READ",

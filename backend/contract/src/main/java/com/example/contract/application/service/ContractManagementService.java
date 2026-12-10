@@ -140,6 +140,39 @@ public class ContractManagementService implements ContractManagementUseCase {
     }
 
     @Override
+    @Transactional
+    public ContractModel handleCustomerPendingContractAction(UUID contractId, UUID accountId, String action) {
+        requireNonEmptyId(contractId, "Contract id is required");
+        requireNonEmptyId(accountId, "Account id is required");
+        EContractStatus requestedStatus = switch (action == null ? "" : action) {
+            case "Sign" -> EContractStatus.SIGNED;
+            case "Cancel" -> EContractStatus.CANCELED;
+            default -> throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Action must be Sign or Cancel.");
+        };
+
+        ContractModel current = getContractOrThrow(contractId);
+        if (!current.getContractAccountId().equals(accountId)) {
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN, "This contract does not belong to the authenticated customer.");
+        }
+        if (current.getContractStatus() != EContractStatus.PENDING_SIGNATURE) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "Customer action does not match the contract's pending state.");
+        }
+
+        return updateContract(
+                contractId,
+                current.getContractAccountId(),
+                current.getContractDeposit(),
+                current.getContractRentalPrice(),
+                current.getContractPremiseReturnDate(),
+                requestedStatus,
+                requestedStatus == EContractStatus.CANCELED ? current.getContractTerminationDate() : null,
+                null);
+    }
+
+    @Override
     public ContractModel terminateContract(UUID id, LocalDateTime terminationDate) {
         ContractModel contract = getContractOrThrow(id);
         if (terminationDate.isBefore(LocalDateTime.now(ZoneOffset.UTC))) {

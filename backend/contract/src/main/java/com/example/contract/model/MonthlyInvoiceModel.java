@@ -4,15 +4,17 @@ import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.*;
+import org.springframework.data.domain.Persistable;
 
 @Entity
 @Table(name = "monthly_invoice")
-public class MonthlyInvoiceModel {
+public class MonthlyInvoiceModel implements Persistable<UUID> {
 
     @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
     @Column(name = "invoice_id")
     private UUID invoiceId;
+    @Transient
+    private boolean newEntity = true;
     @Column(name = "invoice_contract_id", nullable = false)
     private UUID invoiceContractId;
     @Column(name = "invoice_payment_date", nullable = false)
@@ -39,6 +41,7 @@ public class MonthlyInvoiceModel {
     }
 
     public MonthlyInvoiceModel(UUID contractId, LocalDateTime paymentDate, LocalDateTime dueDate, BigDecimal total, EInvoiceStatus status) {
+        invoiceId = UUID.randomUUID();
         invoiceContractId = contractId;
         invoicePaymentDate = paymentDate;
         invoiceDueDate = dueDate;
@@ -47,8 +50,26 @@ public class MonthlyInvoiceModel {
     }
 
     public MonthlyInvoiceModel(UUID id, UUID contractId, LocalDateTime paymentDate, LocalDateTime dueDate, BigDecimal total, EInvoiceStatus status) {
-        this.invoiceId = id;
+        this.invoiceId = id == null ? UUID.randomUUID() : id;
         update(contractId, paymentDate, dueDate, total, status);
+    }
+
+    @Override
+    @Transient
+    public UUID getId() {
+        return invoiceId;
+    }
+
+    @Override
+    @Transient
+    public boolean isNew() {
+        return newEntity;
+    }
+
+    @PrePersist
+    @PostLoad
+    private void markNotNew() {
+        newEntity = false;
     }
 
     public UUID getInvoiceId() {

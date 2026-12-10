@@ -25,4 +25,4 @@ spring.mail.properties.mail.smtp.writetimeout=5000
 consultation.email.recipient=${CONSULTATION_RECIPIENT:${CONTRACT_SMTP_USERNAME:}}
 consultation.email.from=${CONTRACT_SMTP_FROM:${CONTRACT_SMTP_USERNAME:}}
 module-urls.premise=${PREMISE_BASE_URL:http://localhost:5038}
-internal-api.key=${INTERNAL_API_KEY}
+internal-api.key=${INTERNAL_API_KEY:${INTERNAL_GATEWAY_API_KEY:}}

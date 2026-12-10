@@ -3,6 +3,7 @@ package com.example.ticketandnotification.presentation.controller;
 import com.example.shared.enums.ETicketType;
 import com.example.ticketandnotification.application.usecase.TicketUseCase;
 import com.example.ticketandnotification.application.dto.TicketDtos.CreateTicketRequest;
+import com.example.ticketandnotification.application.dto.TicketDtos.CustomerContractEndRequest;
 import com.example.ticketandnotification.application.dto.TicketDtos.TicketResponse;
 import com.example.ticketandnotification.application.dto.TicketDtos.UpdateTicketRequest;
 import jakarta.validation.Valid;
@@ -43,6 +44,11 @@ public class TicketController {
     @PostMapping("/batch") public int createBatch(
             @Valid @RequestBody List<@Valid CreateTicketRequest> requests) {
         return tickets.createBatch(requests);
+    }
+    @PostMapping("/customer-contract-end-request") public TicketResponse createCustomerContractEndRequest(
+            @Valid @RequestBody CustomerContractEndRequest request,
+            @RequestHeader("X-Authenticated-Account-Id") UUID accountId) {
+        return tickets.createCustomerContractEndRequest(request, accountId);
     }
     @PutMapping public TicketResponse update(@Valid @RequestBody UpdateTicketRequest request) {
         return tickets.update(request);

@@ -23,6 +23,29 @@ public class GatewayRequestAuthorization {
         Claims claims = readClaims(accessToken);
         String normalizedPath = path.toLowerCase(Locale.ROOT);
 
+        if (HttpMethod.POST.matches(method) && isCustomerPendingContractAction(normalizedPath)) {
+            String action = readTextField(body, "action");
+            String permission = "Sign".equalsIgnoreCase(action) ? "CONTRACT_SIGN"
+                    : "Cancel".equalsIgnoreCase(action) ? "CONTRACT_CANCEL" : null;
+            if (permission == null) return "Action must be Sign or Cancel.";
+            if (!claims.hasRole("CUSTOMER") || !claims.hasPermission("CONTRACT_READ_OWN")
+                    || !claims.hasPermission(permission)) {
+                return "Customer role with " + permission + " permission is required.";
+            }
+        }
+
+        if (HttpMethod.POST.matches(method)
+                && normalizedPath.equals("/api/ticket/customer-contract-end-request")
+                && (!claims.hasRole("CUSTOMER") || !claims.hasPermission("CONTRACT_READ_OWN"))) {
+            return "Customer contract access is required to request cancellation or termination.";
+        }
+
+        if (HttpMethod.PUT.matches(method) && normalizedPath.equals("/api/ticket")
+                && requestContainsCustomerContractRequest(body)
+                && !claims.hasPermission("TICKET_REQUEST_HANDLE")) {
+            return "TICKET_REQUEST_HANDLE permission is required to process this request.";
+        }
+
         if (isTicketCreation(method, normalizedPath)) {
             if (claims.roles().isEmpty()) {
                 return "An assigned role is required to create tickets.";
@@ -88,6 +111,43 @@ public class GatewayRequestAuthorization {
             }
             return isViolationTicket(root);
         } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean requestContainsCustomerContractRequest(byte[] body) {
+        try {
+            JsonNode root = mapper.readTree(body);
+            if (root == null || !root.path("content").isTextual()) return false;
+            String content = root.path("content").asText();
+            int separator = content.indexOf(" - ");
+            return separator > 0 && isUuid(content.substring(0, separator));
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private String readTextField(byte[] body, String field) {
+        try {
+            JsonNode root = mapper.readTree(body);
+            JsonNode value = root == null ? null : root.get(field);
+            return value != null && value.isTextual() ? value.asText() : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static boolean isCustomerPendingContractAction(String path) {
+        String[] segments = path.split("/");
+        return segments.length == 5 && "api".equals(segments[1]) && "contract".equals(segments[2])
+                && isUuid(segments[3]) && "customer-pending-action".equals(segments[4]);
+    }
+
+    private static boolean isUuid(String value) {
+        try {
+            java.util.UUID.fromString(value);
+            return true;
+        } catch (IllegalArgumentException ignored) {
             return false;
         }
     }

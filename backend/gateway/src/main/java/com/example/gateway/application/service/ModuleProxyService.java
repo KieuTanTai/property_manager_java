@@ -87,7 +87,7 @@ public class ModuleProxyService {
             if (authStatus.value() != 204) {
                 return json(HttpStatus.UNAUTHORIZED, "Access token is invalid.");
             }
-            if (isTicketCreationPath(incoming.getMethod(), path)) {
+            if (requiresAuthorizationBody(incoming.getMethod(), path)) {
                 requestBody = StreamUtils.copyToByteArray(incoming.getInputStream());
             }
             String rejection = requestAuthorization.rejection(
@@ -213,10 +213,14 @@ public class ModuleProxyService {
                 || hasPathPrefix(normalized, "/api/premise") || hasPathPrefix(normalized, "/api/location"));
     }
 
-    private static boolean isTicketCreationPath(String method, String path) {
+    private static boolean requiresAuthorizationBody(String method, String path) {
         String normalized = path.toLowerCase(Locale.ROOT);
-        return method.equalsIgnoreCase("POST")
-                && (normalized.equals("/api/ticket") || normalized.equals("/api/ticket/batch"));
+        return (method.equalsIgnoreCase("POST")
+                    && (normalized.equals("/api/ticket")
+                        || normalized.equals("/api/ticket/batch")
+                        || normalized.equals("/api/ticket/customer-contract-end-request")
+                        || normalized.matches("/api/contract/[0-9a-f-]+/customer-pending-action")))
+                || (method.equalsIgnoreCase("PUT") && normalized.equals("/api/ticket"));
     }
 
     private static boolean hasPathPrefix(String path, String prefix) {

@@ -29,12 +29,14 @@ public class OnlinePaymentSettlementService {
         MonthlyInvoiceModel invoice = invoices.findByIdForUpdate(payment.invoiceId())
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Payment references an unknown invoice."));
-        if (receipts.findByReceiptInvoiceId(invoice.getInvoiceId()).isPresent()) return true;
+        ReceiptModel existingReceipt = receipts.findByReceiptInvoiceId(invoice.getInvoiceId()).orElse(null);
+        if (invoice.getInvoiceStatus() == EInvoiceStatus.PAID && existingReceipt != null) return true;
         if (invoice.getInvoiceStatus() == EInvoiceStatus.PAID) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Invoice is paid but has no receipt.");
         }
         if (invoice.getInvoiceTotalAmount() == null
-                || invoice.getInvoiceTotalAmount().compareTo(payment.amount()) != 0) {
+                || invoice.getInvoiceTotalAmount().subtract(payment.amount()).abs()
+                        .compareTo(java.math.BigDecimal.ONE) >= 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Payment amount does not match invoice amount.");
         }
 
@@ -43,18 +45,32 @@ public class OnlinePaymentSettlementService {
                 invoice.getInvoiceContractId(),
                 paymentDate.toLocalDateTime(),
                 invoice.getInvoiceDueDate(),
-                invoice.getInvoiceTotalAmount(),
-                EInvoiceStatus.PAID);
-        ReceiptModel receipt = new ReceiptModel(
-                payment.invoiceId(),
-                payment.accountId(),
-                EReceiptPaymentMethod.VN_PAY,
                 payment.amount(),
-                paymentDate.toLocalDateTime(),
-                payment.transactionReference(),
-                payment.gatewayTransactionNumber(),
-                payment.transactionInfo(),
-                payment.bankName());
+                EInvoiceStatus.PAID);
+        ReceiptModel receipt = existingReceipt;
+        if (receipt == null) {
+            receipt = new ReceiptModel(
+                    payment.invoiceId(),
+                    payment.accountId(),
+                    EReceiptPaymentMethod.VN_PAY,
+                    payment.amount(),
+                    paymentDate.toLocalDateTime(),
+                    payment.transactionReference(),
+                    payment.gatewayTransactionNumber(),
+                    payment.transactionInfo(),
+                    payment.bankName());
+        } else {
+            // Older data can contain a receipt while its invoice is still UNPAID. Reuse the
+            // invoice's unique receipt row and replace it with the verified VNPay settlement.
+            receipt.updateOnlinePayment(
+                    payment.accountId(),
+                    payment.amount(),
+                    paymentDate.toLocalDateTime(),
+                    payment.transactionReference(),
+                    payment.gatewayTransactionNumber(),
+                    payment.transactionInfo(),
+                    payment.bankName());
+        }
         invoices.save(invoice);
         receipts.save(receipt);
         return true;

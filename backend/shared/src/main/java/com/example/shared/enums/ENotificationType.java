@@ -3,5 +3,7 @@ package com.example.shared.enums;
 public enum ENotificationType {
     Violation,
     Ticket,
-    Other
+    Other,
+    ContractSigned,
+    ContractCanceled
 }

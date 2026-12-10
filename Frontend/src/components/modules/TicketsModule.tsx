@@ -29,6 +29,7 @@ import {hasRole} from "@/utils/authorization"
 import type {TicketsModuleProps} from "@/types/componentProps"
 
 const button = "rounded-lg px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50"
+const isTicketVideo = (url: string) => /^data:video\//i.test(url) || /\.(mp4|webm|mov)(?:[?#]|$)/i.test(url)
 const ticketTypes: TicketType[] = ["Review", "Complaint", "Violation", "Feedback"]
 const ticketLabel: Record<TicketType, string> = {
     Review: "Đánh giá",
@@ -577,14 +578,31 @@ export function TicketsModule({
                                                  }, "Đã xử lý ticket.")}>Đánh dấu xử lý</button>}
                         </div>}</div>
                 {ticket.ticketMedias.length > 0 &&
-                    <div className="mt-3 flex flex-wrap gap-2">{ticket.ticketMedias.map((media, index) => <button
-                        key={media.ticketMediaId} type="button" onClick={() => setImageToView({
-                        urls: ticket.ticketMedias.map((item) => item.ticketMediaImageUrl),
-                        index
-                    })} aria-label={`Xem tệp ${index + 1} đính kèm`}
-                        className="h-20 w-20 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">{/\.(mp4|webm|mov)(\?|$)/i.test(media.ticketMediaImageUrl)
-                        ? <video src={media.ticketMediaImageUrl} aria-label={`Video ${index + 1} đính kèm ticket`} className="h-full w-full object-cover"/>
-                        : <img src={media.ticketMediaImageUrl} alt={`Ảnh ${index + 1} đính kèm ticket`} className="h-full w-full object-cover"/>}</button>)}</div>}
+                    <div className="mt-3 flex flex-wrap gap-2">{ticket.ticketMedias.map((media, index) => {
+                        const video = isTicketVideo(media.ticketMediaImageUrl)
+                        return <button
+                            key={media.ticketMediaId} type="button" onClick={() => setImageToView({
+                                urls: ticket.ticketMedias.map((item) => item.ticketMediaImageUrl),
+                                index
+                            })} aria-label={video ? `Phát video ${index + 1} đính kèm` : `Xem ảnh ${index + 1} đính kèm`}
+                            className="relative h-20 w-20 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+                            {video
+                                ? <>
+                                    <video src={media.ticketMediaImageUrl} muted playsInline preload="metadata"
+                                           aria-hidden="true" className="h-full w-full object-cover"/>
+                                    <span aria-hidden="true"
+                                          className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/15">
+                                        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/90 text-slate-900 shadow">
+                                            <svg viewBox="0 0 24 24" fill="currentColor" className="ml-0.5 h-5 w-5">
+                                                <path d="M8 5.5v13l10-6.5z"/>
+                                            </svg>
+                                        </span>
+                                    </span>
+                                </>
+                                : <img src={media.ticketMediaImageUrl} alt={`Ảnh ${index + 1} đính kèm ticket`}
+                                       className="h-full w-full object-cover"/>}
+                        </button>
+                    })}</div>}
             </article>)}{!loadingTickets && !ticketLoadError && filteredTickets.length === 0 &&
                 <p className="rounded-xl border border-dashed border-slate-300 bg-white py-10 text-center text-sm text-slate-500">Không
                     có ticket.</p>}</div>
@@ -919,12 +937,12 @@ export function TicketsModule({
         </Modal>}
 
         {imageToView && <div role="dialog" aria-modal="true"
-                             aria-label={`Ảnh ${imageToView.index + 1} trong ${imageToView.urls.length} ảnh đính kèm`}
+                             aria-label={`${isTicketVideo(imageToView.urls[imageToView.index]) ? "Video" : "Ảnh"} ${imageToView.index + 1} trong ${imageToView.urls.length} tệp đính kèm`}
                              onClick={() => setImageToView(null)}
                              className="fixed inset-0 z-[80] flex items-center justify-center bg-black/95 p-4">
             <button type="button" aria-label="Đóng ảnh" onClick={() => setImageToView(null)}
                     className="absolute right-5 top-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-3xl text-white">&times;</button>
-            {/\.(mp4|webm|mov)(\?|$)/i.test(imageToView.urls[imageToView.index])
+            {isTicketVideo(imageToView.urls[imageToView.index])
                 ? <video src={imageToView.urls[imageToView.index]} controls autoPlay onClick={(event) => event.stopPropagation()}
                          className="max-h-[calc(100vh-3rem)] max-w-[calc(100vw-3rem)]"/>
                 : <img src={imageToView.urls[imageToView.index]} alt={`Ảnh ${imageToView.index + 1} đính kèm ticket`}

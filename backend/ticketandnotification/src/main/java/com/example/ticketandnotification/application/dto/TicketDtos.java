@@ -29,6 +29,11 @@ public final class TicketDtos {
             @NotNull ETicketType type,
             boolean isResolved) { }
 
+    public record CustomerContractEndRequest(
+            @NotNull UUID contractId,
+            @NotBlank String action,
+            @Size(max = 255) String message) { }
+
     public record TicketResponse(
             UUID ticketId,
             UUID ticketAccountId,

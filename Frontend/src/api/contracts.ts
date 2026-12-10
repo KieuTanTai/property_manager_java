@@ -131,6 +131,12 @@ export const contractApi = {
     updateContract(id: string, body: UpdateContractRequest) {
         return request<ContractModel>(`/Contract/${id}`, {method: "PUT", body: JSON.stringify(body)})
     },
+    customerPendingAction(id: string, action: "Sign" | "Cancel") {
+        return request<ContractModel>(`/contract/${id}/customer-pending-action`, {
+            method: "POST",
+            body: JSON.stringify({action}),
+        })
+    },
     invoices(cursor: string | null = null, signal?: AbortSignal) {
         const query = new URLSearchParams({pageSize: maxPageLoaded, isGetDetails: "true", isGetReceipt: "true"})
         if (cursor) query.set("cursor", cursor)
@@ -139,6 +145,8 @@ export const contractApi = {
     createInvoice(body: {
         invoiceId: string
         contractId: string
+        paymentDate: string
+        dueDate: string
         totalAmount: number
         status: MonthlyInvoiceModel["invoiceStatus"]
         details: Array<{
@@ -153,6 +161,8 @@ export const contractApi = {
     },
     updateInvoice(invoiceId: string, body: {
         contractId: string
+        paymentDate: string
+        dueDate: string
         totalAmount: number
         status: MonthlyInvoiceModel["invoiceStatus"]
         details?: Array<{
