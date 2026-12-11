@@ -37,6 +37,26 @@ const ticketLabel: Record<TicketType, string> = {
     Violation: "Tố cáo",
     Feedback: "Phản hồi"
 }
+
+function isVideoUrl(url: string) {
+    try {
+        const path = new URL(url, window.location.href).pathname.toLowerCase()
+        return path.includes("/video/upload/") || /\.(mp4|webm|mov|m4v)$/.test(path)
+    } catch {
+        return /\.(mp4|webm|mov|m4v)(?:[?#]|$)/i.test(url)
+    }
+}
+
+function fileToDataUrl(file: File) {
+    return new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => typeof reader.result === "string"
+            ? resolve(reader.result)
+            : reject(new Error("Không thể đọc video đã chọn."))
+        reader.onerror = () => reject(new Error("Không thể đọc video đã chọn."))
+        reader.readAsDataURL(file)
+    })
+}
 const ticketTypeBadgeClass: Record<TicketType, string> = {
     Review: "bg-sky-50 text-sky-700 ring-sky-200",
     Complaint: "bg-amber-50 text-amber-800 ring-amber-200",
@@ -104,7 +124,7 @@ export function TicketsModule({
     const [ticketProfile, setTicketProfile] = useState<UserProfileModel | null>(null)
     const [profileLookup, setProfileLookup] = useState<"idle" | "loading" | "found" | "notFound" | "error">("idle")
     const [profileLookupError, setProfileLookupError] = useState<string | null>(null)
-    const [ticketImages, setTicketImages] = useState<File[]>([])
+    const [ticketMediaFiles, setTicketMediaFiles] = useState<File[]>([])
     const [imageToView, setImageToView] = useState<TicketImageViewerState | null>(null)
     const [loadingTickets, setLoadingTickets] = useState(true)
     const [saving, setSaving] = useState(false)
@@ -328,7 +348,7 @@ export function TicketsModule({
 
     const createTicket = async (event: SubmitEvent<HTMLFormElement>) => {
         event.preventDefault()
-        const selectedImages = ticketImages
+        const selectedMedia = ticketMediaFiles
         const submittedType = new FormData(event.currentTarget).get("type")
         if (typeof submittedType !== "string" || !ticketTypes.includes(submittedType as TicketType)) {
             setError("Vui lòng chọn loại yêu cầu hợp lệ.")
@@ -337,22 +357,24 @@ export function TicketsModule({
         const selectedContent = ticketForm.content
         const selectedAccountId = ticketForm.accountId
         const done = await run(async () => {
-            const imageDataUrls: string[] = await Promise.all(selectedImages.map((file) => compressImageToDataUrl(file, "standard")))
+            const mediaDataUrls = await Promise.all(selectedMedia.map((file) =>
+                file.type.startsWith("video/") ? fileToDataUrl(file) : compressImageToDataUrl(file, "standard"),
+            ))
             const created = await ticketApi.createTicket({
                 accountId: selectedAccountId,
                 content: selectedContent,
                 type: submittedType as TicketType
             })
             let ticketMedias = created.ticketMedias ?? []
-            if (selectedImages.length > 0) {
-                await ticketApi.addTicketMedias(created.ticketId, imageDataUrls)
+            if (selectedMedia.length > 0) {
+                await ticketApi.addTicketMedias(created.ticketId, mediaDataUrls)
                 ticketMedias = await ticketApi.ticketMedias(created.ticketId)
             }
             setTickets((current) => [{...created, ticketMedias}, ...current])
             setTicketPage(1)
         }, "Đã tạo yêu cầu.")
         if (done) {
-            setTicketImages([]);
+            setTicketMediaFiles([]);
             setModal(null)
         }
     }
@@ -495,7 +517,7 @@ export function TicketsModule({
                     setTicketProfile(null)
                     setProfileLookup("idle")
                     setProfileLookupError(null)
-                    setTicketImages([]);
+                    setTicketMediaFiles([]);
                     setModal("tickets")
                 }}>Tạo ticket
                 </button>
@@ -589,10 +611,18 @@ export function TicketsModule({
                         key={media.ticketMediaId} type="button" onClick={() => setImageToView({
                         urls: ticket.ticketMedias.map((item) => item.ticketMediaImageUrl),
                         index
-                    })} aria-label={`Xem ảnh ${index + 1} đính kèm`}
-                        className="h-20 w-20 overflow-hidden rounded-lg border border-slate-200 bg-slate-100"><img
-                        src={media.ticketMediaImageUrl} alt={`Ảnh ${index + 1} đính kèm ticket`}
-                        className="h-full w-full object-cover"/></button>)}</div>}
+                    })} aria-label={`${isVideoUrl(media.ticketMediaImageUrl) ? "Phát video" : "Xem ảnh"} ${index + 1} đính kèm`}
+                        className="relative h-20 w-20 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+                        {isVideoUrl(media.ticketMediaImageUrl)
+                            ? <video src={media.ticketMediaImageUrl} muted playsInline preload="metadata"
+                                     className="h-full w-full object-cover"/>
+                            : <img src={media.ticketMediaImageUrl} alt={`Ảnh ${index + 1} đính kèm ticket`}
+                                   className="h-full w-full object-cover"/>}
+                        {isVideoUrl(media.ticketMediaImageUrl) && <span aria-hidden="true"
+                                                                       className="pointer-events-none absolute inset-0 grid place-items-center bg-black/25 text-white">
+                            <span className="material-symbols-outlined text-3xl drop-shadow">play_circle</span>
+                        </span>}
+                    </button>)}</div>}
             </article>)}{!loadingTickets && !ticketLoadError && filteredTickets.length === 0 &&
                 <p className="rounded-xl border border-dashed border-slate-300 bg-white py-10 text-center text-sm text-slate-500">Không
                     có ticket.</p>}</div>
@@ -913,8 +943,9 @@ export function TicketsModule({
                     ...ticketForm,
                     content: event.target.value
                 })}/></FormField>
-                <FormField label="Ảnh đính kèm"><ImageAttachments files={ticketImages}
-                                                                  onChange={setTicketImages}/></FormField>
+                <FormField label="Ảnh hoặc video đính kèm"><ImageAttachments files={ticketMediaFiles}
+                                                                             onChange={setTicketMediaFiles}
+                                                                             allowVideo/></FormField>
                 <div className="flex justify-end gap-2">
                     <button type="button" className={`${button} border border-slate-200`}
                             onClick={() => setModal(null)}>Hủy
@@ -932,9 +963,13 @@ export function TicketsModule({
                              className="fixed inset-0 z-[80] flex items-center justify-center bg-black/95 p-4">
             <button type="button" aria-label="Đóng ảnh" onClick={() => setImageToView(null)}
                     className="absolute right-5 top-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-3xl text-white">&times;</button>
-            <img src={imageToView.urls[imageToView.index]} alt={`Ảnh ${imageToView.index + 1} đính kèm ticket`}
-                 onClick={(event) => event.stopPropagation()}
-                 className="max-h-[calc(100vh-3rem)] max-w-[calc(100vw-3rem)] object-contain"/>
+            {isVideoUrl(imageToView.urls[imageToView.index])
+                ? <video src={imageToView.urls[imageToView.index]} controls autoPlay playsInline
+                         onClick={(event) => event.stopPropagation()}
+                         className="max-h-[calc(100vh-3rem)] max-w-[calc(100vw-3rem)] object-contain"/>
+                : <img src={imageToView.urls[imageToView.index]} alt={`Ảnh ${imageToView.index + 1} đính kèm ticket`}
+                       onClick={(event) => event.stopPropagation()}
+                       className="max-h-[calc(100vh-3rem)] max-w-[calc(100vw-3rem)] object-contain"/>}
             {imageToView.urls.length > 1 && <>
                 <button type="button" aria-label="Ảnh trước" onClick={(event) => {
                     event.stopPropagation();

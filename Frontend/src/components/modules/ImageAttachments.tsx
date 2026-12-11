@@ -3,6 +3,12 @@ import type {FullscreenImageProps, ImageAttachmentsProps, PreviewImageProps} fro
 
 const defaultMaxImageCount = 5
 const maxImageSize = 10 * 1024 * 1024
+const maxVideoSize = 25 * 1024 * 1024
+const videoTypes = new Set(["video/mp4", "video/webm", "video/quicktime"])
+
+function isVideo(file: File) {
+    return file.type.startsWith("video/")
+}
 
 function PreviewImage({file, onClick}: PreviewImageProps) {
     const [url, setUrl] = useState("")
@@ -15,9 +21,14 @@ function PreviewImage({file, onClick}: PreviewImageProps) {
 
     return <button type="button" onClick={onClick}
                    className="group relative h-20 w-20 overflow-hidden rounded-lg border border-slate-200 bg-slate-100"
-                   aria-label={`Xem ảnh ${file.name}`}>
-        {url &&
-            <img src={url} alt={file.name} className="h-full w-full object-cover transition group-hover:scale-105"/>}
+                   aria-label={`${isVideo(file) ? "Phát video" : "Xem ảnh"} ${file.name}`}>
+        {url && (isVideo(file)
+            ? <video src={url} muted playsInline preload="metadata" className="h-full w-full object-cover"/>
+            : <img src={url} alt={file.name} className="h-full w-full object-cover transition group-hover:scale-105"/>)}
+        {isVideo(file) && <span aria-hidden="true"
+                                className="pointer-events-none absolute inset-0 grid place-items-center bg-black/25 text-white">
+            <span className="material-symbols-outlined text-3xl drop-shadow">play_circle</span>
+        </span>}
     </button>
 }
 
@@ -28,14 +39,18 @@ function FullscreenImage({file}: FullscreenImageProps) {
         setUrl(objectUrl)
         return () => URL.revokeObjectURL(objectUrl)
     }, [file])
-    return <img src={url} alt={file.name} onClick={(event) => event.stopPropagation()}
-                className="max-h-[calc(100vh-3rem)] max-w-[calc(100vw-3rem)] object-contain"/>
+    return isVideo(file)
+        ? <video src={url} controls autoPlay playsInline onClick={(event) => event.stopPropagation()}
+                 className="max-h-[calc(100vh-3rem)] max-w-[calc(100vw-3rem)] object-contain"/>
+        : <img src={url} alt={file.name} onClick={(event) => event.stopPropagation()}
+               className="max-h-[calc(100vh-3rem)] max-w-[calc(100vw-3rem)] object-contain"/>
 }
 
 export function ImageAttachments({
                                      files,
                                      onChange,
                                      maxCount = defaultMaxImageCount,
+                                     allowVideo = false,
                                  }: ImageAttachmentsProps) {
     const [activeIndex, setActiveIndex] = useState<number | null>(null)
     const [error, setError] = useState<string | null>(null)
@@ -54,9 +69,20 @@ export function ImageAttachments({
     const addFiles = (selectedFiles: FileList | null) => {
         if (!selectedFiles) return
         const nextFiles = Array.from(selectedFiles)
-        const invalidFile = nextFiles.find((file) => !file.type.startsWith("image/") || file.size > maxImageSize)
+        const invalidFile = nextFiles.find((file) => {
+            if (isVideo(file)) return !allowVideo || !videoTypes.has(file.type) || file.size > maxVideoSize
+            return !file.type.startsWith("image/") || file.size > maxImageSize
+        })
         if (invalidFile) {
-            setError(invalidFile.size > maxImageSize ? "Dung lượng mỗi ảnh tối đa 10 MB." : "Chỉ hỗ trợ tệp hình ảnh.")
+            setError(isVideo(invalidFile)
+                ? !allowVideo
+                    ? "Khu vực này chỉ hỗ trợ tệp hình ảnh."
+                    : !videoTypes.has(invalidFile.type)
+                        ? "Video chỉ hỗ trợ MP4, WebM hoặc MOV."
+                        : "Dung lượng mỗi video tối đa 25 MB."
+                : invalidFile.size > maxImageSize
+                    ? "Dung lượng mỗi ảnh tối đa 10 MB."
+                    : "Tệp hình ảnh không hợp lệ.")
             return
         }
         if (files.length + nextFiles.length > maxCount) {
@@ -70,15 +96,21 @@ export function ImageAttachments({
     return <div className="space-y-2">
         <label
             className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
-            <span className="material-symbols-outlined text-lg" aria-hidden="true">add_photo_alternate</span>
-            Thêm ảnh
-            <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple className="sr-only"
+            <span className="material-symbols-outlined text-lg" aria-hidden="true">{allowVideo ? "perm_media" : "add_photo_alternate"}</span>
+            {allowVideo ? "Thêm ảnh hoặc video" : "Thêm ảnh"}
+            <input type="file"
+                   accept={allowVideo
+                       ? "image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime"
+                       : "image/jpeg,image/png,image/webp,image/gif"}
+                   multiple className="sr-only"
                    onChange={(event) => {
                        addFiles(event.currentTarget.files);
                        event.currentTarget.value = ""
                    }}/>
         </label>
-        <p className="text-xs text-slate-500">Có thể thêm tối đa {maxCount} ảnh, 10 MB mỗi ảnh.</p>
+        <p className="text-xs text-slate-500">{allowVideo
+            ? `Có thể thêm tối đa ${maxCount} tệp; ảnh tối đa 10 MB, video tối đa 25 MB.`
+            : `Có thể thêm tối đa ${maxCount} ảnh, 10 MB mỗi ảnh.`}</p>
         {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
         {files.length > 0 && <div className="flex flex-wrap gap-2">
             {files.map((file, index) => <div key={`${file.name}-${file.lastModified}-${index}`} className="relative">
@@ -92,7 +124,7 @@ export function ImageAttachments({
             </div>)}
         </div>}
         {activeIndex !== null && files[activeIndex] &&
-            <div role="dialog" aria-modal="true" aria-label={`Ảnh ${activeIndex + 1} trong ${files.length}`}
+            <div role="dialog" aria-modal="true" aria-label={`Tệp ${activeIndex + 1} trong ${files.length}`}
                  onClick={() => setActiveIndex(null)}
                  className="fixed inset-0 z-[80] flex items-center justify-center bg-black/95 p-4">
                 <button type="button" aria-label="Đóng ảnh" onClick={() => setActiveIndex(null)}

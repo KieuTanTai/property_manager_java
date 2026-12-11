@@ -81,7 +81,12 @@ export type TicketsModuleProps = {
 export type StatCardProps = { label: string; value: string | number; sub?: string; color: string }
 export type PreviewImageProps = { file: File; onClick: () => void }
 export type FullscreenImageProps = { file: File }
-export type ImageAttachmentsProps = { files: File[]; onChange: (files: File[]) => void; maxCount?: number }
+export type ImageAttachmentsProps = {
+    files: File[]
+    onChange: (files: File[]) => void
+    maxCount?: number
+    allowVideo?: boolean
+}
 export type KpiCardProps = { label: string; value: string; sub?: string; trend?: { val: string; up: boolean }; color: string }
 export type SectionHeadingProps = { title: string; sub?: string }
 export type DistributionItem = { name: string; value: number; color: string }
