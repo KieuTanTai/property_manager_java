@@ -22,7 +22,7 @@ public class UserProfileModel {
     private String gender = "Unspecified";
     @Column(name = "user_profile_phone_number", length = 10)
     private String phoneNumber;
-    @Column(name = "user_profile_address", length = 255)
+    @Column(name = "user_profile_address", nullable = false, length = 255)
     private String address;
     @Column(name = "user_profile_avatar_url", columnDefinition = "longtext")
     private String avatarUrl;
@@ -37,6 +37,9 @@ public class UserProfileModel {
     public UserProfileModel(String identityCode, java.util.UUID accountId) {
         this.identityCode = identityCode;
         this.accountId = accountId;
+        // The database requires an address, while profile creation initially collects only
+        // the identity code. Keep the profile insert valid until the user fills it in.
+        this.address = "";
     }
 
     public void update(ProfileUpdate request) {
@@ -45,7 +48,7 @@ public class UserProfileModel {
         dateOfBirth = request.dateOfBirth();
         gender = request.userGender() == null ? "Unspecified" : request.userGender();
         phoneNumber = request.phoneNumber();
-        address = request.address();
+        address = request.address() == null ? "" : request.address();
         avatarUrl = request.avatarUrl();
     }
 

@@ -173,6 +173,8 @@ public final class BackendApplication {
             Map<String, String> env = builder.environment();
             env.putIfAbsent("RABBITMQ_HOST", "localhost");
             env.putIfAbsent("RABBITMQ_PORT", "5672");
+            env.putIfAbsent("INTERNAL_GATEWAY_API_KEY", System.getenv().getOrDefault(
+                    "INTERNAL_GATEWAY_API_KEY", "local-development-internal-gateway-key"));
             env.put("SPRING_DOCKER_COMPOSE_ENABLED", "false");
             String internalKey = System.getenv().getOrDefault("INTERNAL_GATEWAY_API_KEY", "local-development-internal-gateway-key");
             if (name.equals("identity") || name.equals("gateway") || name.equals("contract") || name.equals("ticketandnotification")) {

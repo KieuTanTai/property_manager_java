@@ -11,6 +11,12 @@ spring.datasource.driver-class-name=org.mariadb.jdbc.Driver
 spring.docker.compose.enabled=${SPRING_DOCKER_COMPOSE_ENABLED:false}
 spring.jpa.hibernate.ddl-auto=validate
 spring.jpa.open-in-view=false
+spring.rabbitmq.host=${RABBITMQ_HOST:localhost}
+spring.rabbitmq.port=${RABBITMQ_PORT:5672}
+spring.rabbitmq.username=${RABBITMQ_USERNAME:guest}
+spring.rabbitmq.password=${RABBITMQ_PASSWORD:guest}
+ticket-notification.rabbit.exchange=${TICKET_EVENTS_EXCHANGE:tickets.events}
+ticket-notification.rabbit.dead-letter-exchange=${TICKET_EVENTS_DLX:tickets.events.dlx}
 # For Gmail, use a Google App Password; the From address should be the authenticated account or a verified alias.
 spring.mail.host=${CONTRACT_SMTP_HOST:smtp.gmail.com}
 spring.mail.port=${CONTRACT_SMTP_PORT:587}

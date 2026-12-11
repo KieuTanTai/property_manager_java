@@ -7,6 +7,7 @@ import com.example.contract.repository.InvoiceRepository;
 import com.example.contract.repository.ReceiptRepository;
 import com.example.shared.enums.EReceiptPaymentMethod;
 import com.example.shared.persistence.record.payment.RecordOnlinePaymentReceipt;
+import org.springframework.context.ApplicationEventPublisher;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import org.springframework.http.HttpStatus;
@@ -18,12 +19,15 @@ import org.springframework.web.server.ResponseStatusException;
 public class OnlinePaymentSettlementService {
     private final InvoiceRepository invoices;
     private final ReceiptRepository receipts;
+    private final ApplicationEventPublisher events;
 
     public OnlinePaymentSettlementService(
             InvoiceRepository invoices,
-            ReceiptRepository receipts) {
+            ReceiptRepository receipts,
+            ApplicationEventPublisher events) {
         this.invoices = invoices;
         this.receipts = receipts;
+        this.events = events;
     }
 
     @Transactional
@@ -76,6 +80,20 @@ public class OnlinePaymentSettlementService {
         }
         invoices.save(invoice);
         receipts.save(receipt);
+        events.publishEvent(new InvoicePaymentSucceededEvent(
+                payment.invoiceId(), payment.accountId(), payment.amount(), paymentDate,
+                payment.transactionReference(), payment.gatewayTransactionNumber(),
+                payment.transactionInfo(), payment.bankName()));
         return true;
     }
+
+    public record InvoicePaymentSucceededEvent(
+            java.util.UUID invoiceId,
+            java.util.UUID accountId,
+            java.math.BigDecimal amount,
+            OffsetDateTime paymentDate,
+            String transactionReference,
+            String gatewayTransactionNumber,
+            String transactionInfo,
+            String bankName) {}
 }

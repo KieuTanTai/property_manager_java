@@ -79,6 +79,17 @@ public class IdentityAuthController {
         return ResponseEntity.noContent().build();
     }
 
+    @GetMapping("/internal/accounts/{accountId}/email")
+    public ResponseEntity<?> getInternalAccountEmail(@PathVariable UUID accountId,
+            @RequestHeader(value = "X-Internal-Gateway-Key", required = false) String suppliedKey) {
+        if (!matchesKey(suppliedKey)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        return accountApplication.getAccountById(accountId)
+                .<ResponseEntity<?>>map(account -> ResponseEntity.ok(Map.of("email", account.getEmail())))
+                .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
     private boolean matchesKey(String supplied) {
         if (internalGatewayKey.isBlank() || supplied == null) {
             return false;
