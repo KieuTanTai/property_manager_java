@@ -1,5 +1,17 @@
 # README
 
+## Runtime scope
+
+The premise-consultation chatbot used by the main frontend now runs from
+`../backend/chatbot` as a Java/Spring AI service with the `chatbot` Spring
+profile. See the repository-root README for its environment variables and
+local/deployment instructions. The Python source and Dockerfile in this directory are retained for SmartDocs
+document-ingestion and legacy Django routes (including its old chat API). That
+Python app is not started by the backend launcher or used by the frontend
+chatbot proxy; running it manually can still expose its old routes.
+
+The Python setup below applies only to the retained SmartDocs utilities.
+
 ## Installation
 
 1. Create virtual environment using python/python3:
