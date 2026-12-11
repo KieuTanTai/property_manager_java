@@ -116,9 +116,13 @@ public class ContractManagementService implements ContractManagementUseCase {
         requireNonEmptyId(accountId, "Account id is required");
         ContractModel contract = getContractOrThrow(id);
         EContractStatus targetStatus = requestedStatus == null ? contract.getContractStatus() : requestedStatus;
+        boolean retryingEndedStatus = isSameEndedStatus(contract, targetStatus);
         validateContractUpdate(contract, accountId, deposit, rentalPrice, premiseReturnDate,
                 targetStatus, terminationDate, regulationIds);
-        contract.update(accountId, deposit, rentalPrice, premiseReturnDate, targetStatus, terminationDate);
+        LocalDateTime effectiveTerminationDate = retryingEndedStatus && terminationDate == null
+                ? contract.getContractTerminationDate()
+                : terminationDate;
+        contract.update(accountId, deposit, rentalPrice, premiseReturnDate, targetStatus, effectiveTerminationDate);
         if (regulationIds != null) {
             contract.setContractRegulations(findRegulations(regulationIds, false));
         }
@@ -537,10 +541,11 @@ public class ContractManagementService implements ContractManagementUseCase {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST, "Contract deposit and rental price must be greater than zero");
         }
-        if (current.getContractTerminationDate() != null
-                || current.getContractStatus() == EContractStatus.CANCELED
-                || current.getContractStatus() == EContractStatus.EXPIRED
-                || current.getContractStatus() == EContractStatus.TERMINATED) {
+        boolean retryingEndedStatus = isSameEndedStatus(current, requestedStatus);
+        LocalDateTime effectiveTerminationDate = retryingEndedStatus && requestedTerminationDate == null
+                ? current.getContractTerminationDate()
+                : requestedTerminationDate;
+        if (isEndedStatus(current.getContractStatus()) && !retryingEndedStatus) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Ended contracts cannot be modified");
         }
 
@@ -563,12 +568,17 @@ public class ContractManagementService implements ContractManagementUseCase {
                             HttpStatus.BAD_REQUEST, "Contract regulations cannot change when setting an ended status");
                 }
             }
+            if (retryingEndedStatus && requestedTerminationDate != null
+                        && !requestedTerminationDate.equals(current.getContractTerminationDate())) {
+                throw new ResponseStatusException(
+                            HttpStatus.CONFLICT, "An ended contract's termination date cannot be changed");
+            }
         } else if (requestedReturnDate == null
                 || !requestedReturnDate.isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Premise return date must be in the future");
         }
 
-        if (!isAllowedTransition(current, requestedStatus)) {
+        if (!isAllowedTransition(current, requestedStatus) && !retryingEndedStatus) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     "Contract cannot transition from '" + current.getContractStatus()
@@ -577,8 +587,8 @@ public class ContractManagementService implements ContractManagementUseCase {
 
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         if (requestedStatus == EContractStatus.TERMINATED
-                && (requestedTerminationDate == null
-                || requestedTerminationDate.isAfter(LocalDateTime.now(ZoneOffset.UTC)))) {
+                && (effectiveTerminationDate == null
+                || effectiveTerminationDate.isAfter(LocalDateTime.now(ZoneOffset.UTC)))) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST, "A termination date at or before the current time is required");
         }
@@ -587,6 +597,16 @@ public class ContractManagementService implements ContractManagementUseCase {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST, "A contract can only expire after its confirmed premise return date");
         }
+    }
+
+    private boolean isSameEndedStatus(ContractModel contract, EContractStatus requestedStatus) {
+        return isEndedStatus(contract.getContractStatus()) && contract.getContractStatus() == requestedStatus;
+    }
+
+    private boolean isEndedStatus(EContractStatus status) {
+        return status == EContractStatus.CANCELED
+                || status == EContractStatus.EXPIRED
+                || status == EContractStatus.TERMINATED;
     }
 
     private boolean isAllowedTransition(ContractModel current, EContractStatus next) {

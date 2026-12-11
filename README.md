@@ -119,7 +119,7 @@ npm install
 npm run dev
 ```
 
-Vite chạy frontend HTTPS ở `https://localhost:8443`. Script `predev` tạo chứng chỉ phát triển. Mặc định frontend proxy `/api` và `/hubs` tới gateway `https://localhost:7002`, còn `/chatbot-api` tới chatbot `http://localhost:8001`.
+Vite chạy frontend HTTPS ở `https://localhost:8443`. Script `predev` tạo chứng chỉ phát triển. Mặc định frontend proxy `/api` và `/hubs` tới gateway `https://localhost:7002`, còn `/chatbot-api` tới chatbot `http://localhost:8000`.
 
 Frontend đọc các biến `VITE_*` từ môi trường hoặc file `.env`; xem [Frontend/.env.example](Frontend/.env.example). Một số biến tùy chọn:
 
@@ -136,7 +136,7 @@ npm run build
 
 ## Chatbot
 
-Chatbot là ứng dụng Python độc lập; Vite mong đợi API chatbot tại `http://localhost:8001` theo cấu hình mặc định. Tài liệu hiện có trong `chatbot/README.md` có thể chưa đồng bộ với cấu trúc frontend/backend của repo; hãy dùng cấu hình và mã nguồn hiện tại trong `chatbot/` làm căn cứ khi thiết lập dịch vụ này.
+Chatbot là ứng dụng Python độc lập; API phát triển lắng nghe tại `http://localhost:8000` theo cấu hình mặc định của container. Vite có thể trỏ tới địa chỉ khác bằng `CHATBOT_API_PROXY_TARGET`. Tài liệu hiện có trong `chatbot/README.md` có thể chưa đồng bộ với cấu trúc frontend/backend của repo; hãy dùng cấu hình và mã nguồn hiện tại trong `chatbot/` làm căn cứ khi thiết lập dịch vụ này.
 
 ## Docker và triển khai AWS
 

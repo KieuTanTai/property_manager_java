@@ -16,6 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -207,6 +208,100 @@ class ContractManagementServiceTests {
 
         assertEquals(EContractStatus.EXPIRED, contract.getContractStatus());
         verify(premiseSynchronizer).setPremisesStatus(contractId, "Available");
+    }
+
+    @Test
+    void signedContractCanChangeStatusWhenTerminationDateIsStale() {
+        UUID contractId = UUID.randomUUID();
+        LocalDateTime returnDate = LocalDateTime.now(ZoneOffset.UTC).plusDays(10);
+        LocalDateTime terminationDate = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(1);
+        ContractModel contract = new ContractModel(
+                UUID.randomUUID(), BigDecimal.TEN, BigDecimal.TEN, returnDate);
+        ReflectionTestUtils.setField(contract, "contractStatus", EContractStatus.SIGNED);
+        ReflectionTestUtils.setField(contract, "contractTerminationDate", terminationDate);
+        when(contracts.findById(contractId)).thenReturn(Optional.of(contract));
+        when(contracts.save(contract)).thenReturn(contract);
+
+        service.updateContract(
+                contractId,
+                contract.getContractAccountId(),
+                contract.getContractDeposit(),
+                contract.getContractRentalPrice(),
+                returnDate,
+                EContractStatus.TERMINATED,
+                terminationDate,
+                null);
+
+        assertEquals(EContractStatus.TERMINATED, contract.getContractStatus());
+        assertEquals(terminationDate, contract.getContractTerminationDate());
+        verify(premiseSynchronizer).setPremisesStatus(contractId, "Available");
+    }
+
+    @Test
+    void retryingTerminationAfterPremiseSyncFailureCompletesStatusUpdate() {
+        UUID contractId = UUID.randomUUID();
+        LocalDateTime returnDate = LocalDateTime.now(ZoneOffset.UTC).plusDays(10);
+        LocalDateTime terminationDate = LocalDateTime.now(ZoneOffset.UTC).minusMinutes(1);
+        ContractModel contract = new ContractModel(
+                UUID.randomUUID(), BigDecimal.TEN, BigDecimal.TEN, returnDate);
+        ReflectionTestUtils.setField(contract, "contractStatus", EContractStatus.SIGNED);
+        when(contracts.findById(contractId)).thenReturn(Optional.of(contract));
+        when(contracts.save(contract)).thenReturn(contract);
+        doThrow(new IllegalStateException("Premise service unavailable"))
+                .doNothing()
+                .when(premiseSynchronizer).setPremisesStatus(contractId, "Available");
+
+        ResponseStatusException firstAttempt = assertThrows(
+                ResponseStatusException.class,
+                () -> service.updateContract(
+                        contractId,
+                        contract.getContractAccountId(),
+                        contract.getContractDeposit(),
+                        contract.getContractRentalPrice(),
+                        returnDate,
+                        EContractStatus.TERMINATED,
+                        terminationDate,
+                        null));
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, firstAttempt.getStatusCode());
+
+        ContractModel retried = service.updateContract(
+                contractId,
+                contract.getContractAccountId(),
+                contract.getContractDeposit(),
+                contract.getContractRentalPrice(),
+                returnDate,
+                EContractStatus.TERMINATED,
+                terminationDate,
+                null);
+
+        assertSame(contract, retried);
+        assertEquals(EContractStatus.TERMINATED, retried.getContractStatus());
+        verify(premiseSynchronizer, times(2)).setPremisesStatus(contractId, "Available");
+    }
+
+    @Test
+    void endedContractCannotChangeStatus() {
+        UUID contractId = UUID.randomUUID();
+        ContractModel contract = new ContractModel(
+                UUID.randomUUID(), BigDecimal.TEN, BigDecimal.TEN, LocalDateTime.now().plusDays(10));
+        ReflectionTestUtils.setField(contract, "contractStatus", EContractStatus.CANCELED);
+        when(contracts.findById(contractId)).thenReturn(Optional.of(contract));
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> service.updateContract(
+                        contractId,
+                        contract.getContractAccountId(),
+                        contract.getContractDeposit(),
+                        contract.getContractRentalPrice(),
+                        contract.getContractPremiseReturnDate(),
+                        EContractStatus.PENDING_APPROVAL,
+                        null,
+                        null));
+
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+        verify(contracts, never()).save(any(ContractModel.class));
     }
 
     @Test
