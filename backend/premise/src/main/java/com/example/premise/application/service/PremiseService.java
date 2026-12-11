@@ -22,11 +22,16 @@ import com.example.shared.model.helper.ModelFieldGuard;
 import com.example.shared.storage.CloudinaryImageStorage;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -70,6 +75,12 @@ public class PremiseService implements PremiseUseCase {
         this.rentals = rentals;
         this.chatbotCacheInvalidator = chatbotCacheInvalidator;
         this.imageStorage = imageStorage;
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    @Transactional(readOnly = true)
+    public void refreshChatbotPremiseCacheOnStartup() {
+        refreshChatbotPremises();
     }
 
     @Override
@@ -171,9 +182,11 @@ public class PremiseService implements PremiseUseCase {
         if (!locations.existsById(locationId)) {
             throw notFound("Location not found: " + locationId + ".");
         }
-        return premises.save(new PremiseModel(cleanName, locationId, status, position, floor,
+        PremiseModel created = premises.save(new PremiseModel(cleanName, locationId, status, position, floor,
                 ModelFieldGuard.numericArea(area, "Premise area"),
                 optionalText(description, 100, "Premise description"), basePrice));
+        refreshChatbotPremises();
+        return created;
     }
 
     @Override
@@ -187,7 +200,6 @@ public class PremiseService implements PremiseUseCase {
         }
         PremiseModel premise = premises.findById(id)
                 .orElseThrow(() -> notFound("Premise not found: " + id + "."));
-        boolean wasAvailable = premise.getPremiseStatus() == EPremiseStatus.AVAILABLE;
         requireId(locationId, "Location id is required.");
         if (!locations.existsById(locationId)) {
             throw notFound("Location not found: " + locationId + ".");
@@ -196,9 +208,7 @@ public class PremiseService implements PremiseUseCase {
         premise.update(cleanName, locationId, status, position, floor,
                 ModelFieldGuard.numericArea(area, "Premise area"),
                 optionalText(description, 100, "Premise description"), basePrice);
-        if (wasAvailable && status != EPremiseStatus.AVAILABLE) {
-            invalidateChatbotPremises(List.of(id));
-        }
+        refreshChatbotPremises();
         return premise;
     }
 
@@ -206,14 +216,11 @@ public class PremiseService implements PremiseUseCase {
     @Transactional
     public void deletePremise(UUID id) {
         PremiseModel premise = getPremise(id);
-        boolean wasAvailable = premise.getPremiseStatus() == EPremiseStatus.AVAILABLE;
         if (rentals.existsByPremiseId(id)) {
             throw conflict("Premise cannot be deleted while it is linked to a rental contract: " + id + ".");
         }
         premise.setPremiseStatus(EPremiseStatus.DELETED);
-        if (wasAvailable) {
-            invalidateChatbotPremises(List.of(id));
-        }
+        refreshChatbotPremises();
     }
 
     @Override
@@ -223,8 +230,9 @@ public class PremiseService implements PremiseUseCase {
         String storedUrl = imageStorage == null
                 ? ImageDataUriGuard.required(imageUrl, 300 * 1024, "imageUrl")
                 : imageStorage.store(imageUrl, "premises", 300 * 1024, "imageUrl");
-        return images.save(new PremiseMediaModel(premiseId,
-                storedUrl));
+        PremiseMediaModel image = images.save(new PremiseMediaModel(premiseId, storedUrl));
+        refreshChatbotPremises();
+        return image;
     }
 
     @Override
@@ -247,6 +255,7 @@ public class PremiseService implements PremiseUseCase {
         if (imageStorage != null && !java.util.Objects.equals(previousUrl, storedUrl)) {
             imageStorage.deleteAfterCommit(previousUrl);
         }
+        refreshChatbotPremises();
         return image;
     }
 
@@ -264,6 +273,7 @@ public class PremiseService implements PremiseUseCase {
         }
         images.delete(image);
         if (imageStorage != null) imageStorage.deleteAfterCommit(image.getPremiseMediaImageUrl());
+        refreshChatbotPremises();
     }
 
     @Override
@@ -283,7 +293,9 @@ public class PremiseService implements PremiseUseCase {
         if (premiseBusinessTypes.existsById(id)) {
             throw conflict("Business type is already assigned to this premise.");
         }
-        return premiseBusinessTypes.save(new PremiseBusinessTypeModel(id));
+        PremiseBusinessTypeModel assignment = premiseBusinessTypes.save(new PremiseBusinessTypeModel(id));
+        refreshChatbotPremises();
+        return assignment;
     }
 
     @Override
@@ -296,6 +308,7 @@ public class PremiseService implements PremiseUseCase {
             throw notFound("Business type is not assigned to this premise.");
         }
         premiseBusinessTypes.deleteById(id);
+        refreshChatbotPremises();
     }
 
     @Override
@@ -315,17 +328,11 @@ public class PremiseService implements PremiseUseCase {
         if (rented.isEmpty()) {
             throw notFound("No premises found to release for contract " + contractId + ".");
         }
-        List<UUID> releasedPremiseIds = rented.stream()
-                .filter(premise -> premise.getPremiseStatus() != EPremiseStatus.DELETED)
-                .filter(premise -> !premisesWithOtherActiveContracts.contains(premise.getPremiseId()))
-                .filter(premise -> premise.getPremiseStatus() != EPremiseStatus.AVAILABLE)
-                .map(PremiseModel::getPremiseId)
-                .toList();
         rented.stream()
                 .filter(premise -> premise.getPremiseStatus() != EPremiseStatus.DELETED)
                 .filter(premise -> !premisesWithOtherActiveContracts.contains(premise.getPremiseId()))
                 .forEach(premise -> premise.setPremiseStatus(EPremiseStatus.AVAILABLE));
-        invalidateChatbotPremises(releasedPremiseIds);
+        refreshChatbotPremises();
     }
 
     @Override
@@ -359,7 +366,7 @@ public class PremiseService implements PremiseUseCase {
         selected.forEach(premise -> premise.setPremiseStatus(EPremiseStatus.PENDING));
         rentals.saveAll(ids.stream().map(id -> new RentedPremiseModel(
                 new RentedPremiseId(contractId, id))).toList());
-        invalidateChatbotPremises(ids);
+        refreshChatbotPremises();
         return totalBasePrice;
     }
 
@@ -384,11 +391,6 @@ public class PremiseService implements PremiseUseCase {
             return;
         }
         List<PremiseModel> linkedPremises = premises.findAllById(ids);
-        List<UUID> leavingAvailability = linkedPremises.stream()
-                .filter(premise -> premise.getPremiseStatus() == EPremiseStatus.AVAILABLE
-                        && status != EPremiseStatus.AVAILABLE)
-                .map(PremiseModel::getPremiseId)
-                .toList();
         List<UUID> premisesWithOtherActiveContracts = status == EPremiseStatus.AVAILABLE
                 ? ids.stream().distinct()
                         .filter(premiseId -> rentals.hasOtherActiveContract(premiseId, contractId) == 1)
@@ -400,15 +402,7 @@ public class PremiseService implements PremiseUseCase {
                 .filter(premise -> status != EPremiseStatus.AVAILABLE
                         || !premisesWithOtherActiveContracts.contains(premise.getPremiseId()))
                 .forEach(premise -> premise.setPremiseStatus(status));
-        List<UUID> premiseIdsToInvalidate = new java.util.ArrayList<>(leavingAvailability);
-        if (status == EPremiseStatus.AVAILABLE) {
-            linkedPremises.stream()
-                    .filter(premise -> !premisesWithOtherActiveContracts.contains(premise.getPremiseId()))
-                    .filter(premise -> premise.getPremiseStatus() == EPremiseStatus.AVAILABLE)
-                    .map(PremiseModel::getPremiseId)
-                    .forEach(premiseIdsToInvalidate::add);
-        }
-        invalidateChatbotPremises(premiseIdsToInvalidate.stream().distinct().toList());
+        refreshChatbotPremises();
     }
 
     private void ensurePremiseExists(UUID id) {
@@ -418,9 +412,34 @@ public class PremiseService implements PremiseUseCase {
         }
     }
 
-    private void invalidateChatbotPremises(List<UUID> premiseIds) {
+    private void refreshChatbotPremises() {
         if (chatbotCacheInvalidator != null) {
-            chatbotCacheInvalidator.removePremises(premiseIds);
+            List<PremiseModel> available = premises.findAllByPremiseStatus(
+                    EPremiseStatus.AVAILABLE, Pageable.unpaged());
+            List<UUID> locationIds = available.stream()
+                    .map(PremiseModel::getPremiseLocationId)
+                    .distinct()
+                    .toList();
+            Map<UUID, String> locationAddresses = new LinkedHashMap<>();
+            if (!locationIds.isEmpty()) {
+                locations.findAllById(locationIds).forEach(location ->
+                        locationAddresses.put(location.getLocationId(), location.getLocationAddress()));
+            }
+            List<Map<String, Object>> snapshot = available.stream().map(premise -> {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("id", premise.getPremiseId().toString());
+                item.put("name", premise.getPremiseName());
+                item.put("status", "available");
+                item.put("floor", premise.getPremiseFloor());
+                item.put("position", premise.getPremisePosition());
+                item.put("area", premise.getPremiseArea());
+                item.put("basePrice", premise.getPremiseBasePrice());
+                item.put("location", locationAddresses.getOrDefault(premise.getPremiseLocationId(), ""));
+                item.put("description", premise.getPremiseDescription() == null
+                        ? "" : premise.getPremiseDescription());
+                return item;
+            }).toList();
+            chatbotCacheInvalidator.replacePremises(snapshot);
         }
     }
 

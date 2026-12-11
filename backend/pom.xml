@@ -18,6 +18,7 @@
         <module>contract</module>
         <module>ticketandnotification</module>
         <module>payment</module>
+        <module>chatbot</module>
     </modules>
 
     <groupId>com.example</groupId>

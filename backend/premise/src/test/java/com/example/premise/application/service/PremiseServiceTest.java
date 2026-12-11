@@ -13,6 +13,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import com.example.premise.application.service.PremiseService;
 import com.example.premise.application.service.ProductService;
 import com.example.premise.model.PremiseBusinessTypeId;
+import com.example.premise.model.LocationModel;
 import com.example.premise.model.PremiseModel;
 import com.example.premise.model.RentedPremiseId;
 import com.example.premise.model.RentedPremiseModel;
@@ -25,13 +26,16 @@ import com.example.premise.repository.PremiseRepository;
 import com.example.premise.repository.ProductBusinessTypeRepository;
 import com.example.premise.repository.RentedPremiseRepository;
 import com.example.premise.repository.WhitelistProductRepository;
+import com.example.premise.infrastructure.ChatbotPremiseCacheInvalidator;
 import com.example.shared.enums.EPremiseStatus;
 import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
+import org.springframework.data.domain.Pageable;
 import org.springframework.web.server.ResponseStatusException;
 
 class PremiseServiceTest {
@@ -97,6 +101,38 @@ class PremiseServiceTest {
         assertEquals("Shop", created.getPremiseName());
         assertEquals(new BigDecimal("125.50"), created.getPremiseBasePrice());
         verify(premises, never()).existsByPremiseName(anyString());
+    }
+
+    @Test
+    void premiseUpdatesReplaceChatbotCacheWithAllAvailablePremiseData() throws Exception {
+        UUID premiseId = UUID.randomUUID();
+        UUID locationId = UUID.randomUUID();
+        PremiseModel premise = premise(premiseId, EPremiseStatus.AVAILABLE, "125.50");
+        LocationModel location = mock(LocationModel.class);
+        ChatbotPremiseCacheInvalidator cache = mock(ChatbotPremiseCacheInvalidator.class);
+        when(premises.findById(premiseId)).thenReturn(java.util.Optional.of(premise));
+        when(locations.existsById(locationId)).thenReturn(true);
+        when(premises.findAllByPremiseStatus(EPremiseStatus.AVAILABLE, Pageable.unpaged()))
+                .thenReturn(List.of(premise));
+        when(locations.findAllById(List.of(locationId))).thenReturn(List.of(location));
+        when(location.getLocationId()).thenReturn(locationId);
+        when(location.getLocationAddress()).thenReturn("Updated address");
+        PremiseService service = new PremiseService(
+                locations, premises, businessTypes, images, premiseBusinessTypes, rentals, cache);
+
+        service.updatePremise(premiseId, "Updated shop", locationId, EPremiseStatus.AVAILABLE,
+                4, 2, "35", "New description", new BigDecimal("200.00"));
+
+        verify(cache).replacePremises(List.of(Map.of(
+                "id", premiseId.toString(),
+                "name", "Updated shop",
+                "status", "available",
+                "floor", 2,
+                "position", 4,
+                "area", "35",
+                "basePrice", new BigDecimal("200.00"),
+                "location", "Updated address",
+                "description", "New description")));
     }
 
     @Test

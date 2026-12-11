@@ -1,6 +1,6 @@
 # Property Manager
 
-Hệ thống quản lý mặt bằng trung tâm thương mại, hợp đồng thuê, hóa đơn, thanh toán, ticket hỗ trợ và thông báo. Repository hiện gồm frontend React, backend Java Spring Boot theo module và dịch vụ chatbot riêng.
+Hệ thống quản lý mặt bằng trung tâm thương mại, hợp đồng thuê, hóa đơn, thanh toán, ticket hỗ trợ và thông báo. Repository gồm frontend React, backend Java Spring Boot theo module và chatbot tư vấn mặt bằng Java/Spring AI.
 
 ## Công nghệ
 
@@ -8,7 +8,7 @@ Hệ thống quản lý mặt bằng trung tâm thương mại, hợp đồng th
 - **Backend:** Java 21, Spring Boot 4, Maven, Spring Data JPA.
 - **Dữ liệu:** MariaDB.
 - **Tích hợp:** RabbitMQ cho sự kiện ticket/thông báo; Cloudinary để lưu ảnh và video.
-- **Chatbot:** dịch vụ Python độc lập trong `chatbot/`.
+- **Chatbot tư vấn mặt bằng:** module Java Spring Boot và Spring AI trong `backend/chatbot`, chạy với profile `chatbot`.
 
 ## Cấu trúc repository
 
@@ -23,8 +23,9 @@ property_manager_java/
 │   ├── premise/              # Mặt bằng, vị trí và thông tin cho thuê
 │   ├── contract/             # Hợp đồng, hóa đơn, biên nhận và tài chính
 │   ├── payment/              # Tích hợp thanh toán
+│   ├── chatbot/              # Chatbot tư vấn mặt bằng (Spring AI + Gemini)
 │   └── ticketandnotification/ # Ticket, thông báo và RabbitMQ
-└── chatbot/                  # Dịch vụ chatbot độc lập
+└── chatbot/                  # Mã SmartDocs Python, không chạy chatbot tư vấn mặt bằng
 ```
 
 Các module ứng dụng backend chạy thành các tiến trình riêng. `shared` là thư viện Maven được các module sử dụng, không phải một HTTP service.
@@ -87,6 +88,7 @@ Các cổng mặc định:
 | Contract | 7255 | 5218 |
 | Ticket and notification | 7092 | 5000 |
 | Payment | — | 5144 |
+| Chatbot | — | 8001 |
 
 Gateway là điểm truy cập API cho frontend. Cấu hình URL nội bộ mặc định được khai báo trong `backend/gateway/src/main/resources/application.properties.example`.
 
@@ -119,7 +121,7 @@ npm install
 npm run dev
 ```
 
-Vite chạy frontend HTTPS ở `https://localhost:8443`. Script `predev` tạo chứng chỉ phát triển. Mặc định frontend proxy `/api` và `/hubs` tới gateway `https://localhost:7002`, còn `/chatbot-api` tới chatbot `http://localhost:8000`.
+Vite chạy frontend HTTPS ở `https://localhost:8443`. Script `predev` tạo chứng chỉ phát triển. Mặc định frontend proxy `/api` và `/hubs` tới gateway `https://localhost:7002`, còn `/chatbot-api` tới chatbot Java `http://localhost:8001`.
 
 Frontend đọc các biến `VITE_*` từ môi trường hoặc file `.env`; xem [Frontend/.env.example](Frontend/.env.example). Một số biến tùy chọn:
 
@@ -134,9 +136,26 @@ Build frontend production:
 npm run build
 ```
 
-## Chatbot
+## Chatbot tư vấn mặt bằng
 
-Chatbot là ứng dụng Python độc lập; API phát triển lắng nghe tại `http://localhost:8000` theo cấu hình mặc định của container. Vite có thể trỏ tới địa chỉ khác bằng `CHATBOT_API_PROXY_TARGET`. Tài liệu hiện có trong `chatbot/README.md` có thể chưa đồng bộ với cấu trúc frontend/backend của repo; hãy dùng cấu hình và mã nguồn hiện tại trong `chatbot/` làm căn cứ khi thiết lập dịch vụ này.
+API mà widget frontend sử dụng hiện chạy bằng module `backend/chatbot` (Java 21, Spring AI 2.0.1, Gemini chat + embeddings) với profile riêng `chatbot`. Các routes `/api/conversations/` và `/api/conversations/{id}/messages/` giữ nguyên hợp đồng cũ. Premise service đẩy snapshot đầy đủ các mặt bằng `Available` vào cache chatbot khi khởi động và sau mỗi thay đổi đã commit; snapshot mới thay thế cache cũ để cả trường hợp mặt bằng không còn hợp lệ cũng được loại bỏ. Chatbot tiền tính embedding nền sau mỗi lần cache được thay thế và tái sử dụng vector giữa các câu hỏi. Câu hỏi thông thường chỉ đưa tối đa 5 mặt bằng phù hợp vào prompt; yêu cầu liệt kê, đếm hoặc tính tổng đưa toàn bộ premise đã cache vào context. Bearer token vẫn được xác minh qua Identity; hội thoại được phân tách theo account. Dữ liệu hội thoại dùng các bảng `conversations` và `messages` hiện có trong MariaDB, mặc định database `py_smartdocs`.
+
+Launcher backend sẽ khởi động chatbot profile trên cổng `8001`. Có thể chạy độc lập từ repository root:
+
+```powershell
+$env:DB_HOST = 'localhost'
+$env:DB_NAME = 'py_smartdocs'
+$env:DB_USER = 'root'
+$env:DB_PASSWORD = '<database-password>'
+$env:INTERNAL_GATEWAY_API_KEY = '<shared-internal-key>'
+$env:GEMINI_API_KEY = '<Gemini-API-key>'
+$env:IDENTITY_INTERNAL_AUTHORIZATION_URL = 'http://localhost:5143/internal/auth/authorize'
+mvn -f backend/chatbot/pom.xml spring-boot:run -Dspring-boot.run.profiles=chatbot
+```
+
+`GEMINI_API_KEY` (hoặc `GEMINI_API`) chỉ được cung cấp qua môi trường/secret manager; không đưa key vào properties, image hay source. Model có thể đổi bằng `GEMINI_MODEL` và `GEMINI_EMBEDDING_MODEL`. Profile cấu hình DB, Gemini và Identity nằm tại `backend/chatbot/src/main/resources/application-chatbot.properties`; module không tự tạo hoặc migrate bảng, nên triển khai trên schema chatbot hiện có. Đặt `CHATBOT_BASE_URL` cho module `premise` nếu service không truy cập chatbot qua `http://localhost:8001`. Trong Docker, container vẫn lắng nghe `PORT=8080`.
+
+Thư mục `chatbot/` vẫn giữ mã Python cho SmartDocs/document-ingestion, cùng code Django cũ cho conversations/auth/RAG và Dockerfile Python. Các phần này không được gọi bởi frontend proxy hoặc khởi động bởi backend launcher; Dockerfile Python không còn nằm trong hướng dẫn build/deploy chatbot chính. Vì chúng vẫn ở trong Django app cũ, nếu tự chạy thủ công thì app đó vẫn có thể expose các API cũ. `CHATBOT_API_PROXY_TARGET` vẫn có thể đổi đích Vite trong môi trường phát triển.
 
 ## Docker và triển khai AWS
 
@@ -149,6 +168,7 @@ docker build -f backend/Dockerfile --build-arg SERVICE=premise -t property-manag
 docker build -f backend/Dockerfile --build-arg SERVICE=contract -t property-manager/contract:latest .
 docker build -f backend/Dockerfile --build-arg SERVICE=payment -t property-manager/payment:latest .
 docker build -f backend/Dockerfile --build-arg SERVICE=ticketandnotification -t property-manager/ticketandnotification:latest .
+docker build -f backend/Dockerfile --build-arg SERVICE=chatbot -t property-manager/chatbot:latest .
 ```
 
 Image API lắng nghe HTTP tại cổng `8080`; TLS nên được kết thúc ở Application Load Balancer. Cấu hình URL giữa service bằng các biến `MODULE_*_URL` để gateway gọi các địa chỉ nội bộ do AWS service discovery cung cấp. Truyền database, RabbitMQ, Cloudinary, API key và các secret qua cấu hình runtime của ECS/Secrets Manager, không đưa vào Docker build arguments hoặc image.
@@ -161,14 +181,13 @@ docker build -f backend/Dockerfile --build-arg SERVICE=ticketandnotification --b
 
 Worker không mở HTTP port; đặt nhiều task worker để RabbitMQ phân phối message qua cùng queue. Không cần chạy backend `BackendApplication` launcher trong ECS vì launcher này dành cho môi trường phát triển, nơi các module và workers được khởi động trong cùng một máy.
 
-Build frontend và chatbot image:
+Build frontend image:
 
 ```powershell
 docker build -f Frontend/Dockerfile -t property-manager/frontend:latest Frontend
-docker build -f chatbot/Dockerfile -t property-manager/chatbot:latest chatbot
 ```
 
-Frontend container lắng nghe cổng `8080`; đặt `GATEWAY_URL` và `CHATBOT_URL` thành URL nội bộ có thể truy cập từ container frontend. Push các image lên Amazon ECR rồi dùng ECS/Fargate cho các container; dùng dịch vụ managed phù hợp cho MariaDB và RabbitMQ thay vì lưu dữ liệu stateful trong container.
+Frontend và backend service containers lắng nghe HTTP tại cổng `8080`; chatbot dùng cùng Dockerfile backend nhưng được build với `SERVICE=chatbot` để bật riêng profile `chatbot`. Đặt `GATEWAY_URL` và `CHATBOT_URL` của frontend thành URL nội bộ tương ứng; cấu hình chatbot với `DB_*`, `GEMINI_API_KEY`, `INTERNAL_GATEWAY_API_KEY` và `IDENTITY_INTERNAL_AUTHORIZATION_URL` thông qua ECS/Secrets Manager. Push các image lên Amazon ECR rồi dùng ECS/Fargate; dùng dịch vụ managed cho MariaDB và RabbitMQ. Python SmartDocs ingestion được giữ trong source `chatbot/` nhưng không thuộc chatbot runtime Java này.
 
 ## Kiểm tra và build
 

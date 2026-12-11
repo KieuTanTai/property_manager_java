@@ -28,7 +28,7 @@ public class ChatbotPremiseCacheInvalidator {
 
     public ChatbotPremiseCacheInvalidator(
             RestClient.Builder builder,
-            @Value("${chatbot.base-url:http://localhost:8000}") String baseUrl,
+            @Value("${chatbot.base-url:http://localhost:8001}") String baseUrl,
             @Value("${internal-api.key:}") String internalApiKey) {
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(
                 HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
@@ -68,6 +68,26 @@ public class ChatbotPremiseCacheInvalidator {
         }
     }
 
+    public void replacePremises(List<Map<String, Object>> premises) {
+        List<Map<String, Object>> snapshot = premises.stream().map(Map::copyOf).toList();
+        if (internalApiKey == null || internalApiKey.isBlank()) {
+            log.warn("Chatbot premise cache was not refreshed because the internal API key is missing.");
+            return;
+        }
+
+        Runnable replacement = () -> sendReplacement(snapshot);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    replacement.run();
+                }
+            });
+        } else {
+            replacement.run();
+        }
+    }
+
     private void sendInvalidation(List<String> ids) {
         try {
             client.post()
@@ -79,6 +99,20 @@ public class ChatbotPremiseCacheInvalidator {
                     .toBodilessEntity();
         } catch (RestClientException exception) {
             log.warn("Chatbot premise cache could not be invalidated: {}", exception.getMessage());
+        }
+    }
+
+    private void sendReplacement(List<Map<String, Object>> premises) {
+        try {
+            client.post()
+                    .uri(baseUrl + "/api/internal/premises/cache/replace/")
+                    .header("X-Internal-Api-Key", internalApiKey)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("premises", premises))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientException exception) {
+            log.error("Chatbot premise cache could not be refreshed.", exception);
         }
     }
 }

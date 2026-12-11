@@ -22,11 +22,13 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 public final class BackendApplication {
     private static final Map<String, List<PortBinding>> SERVICES = new LinkedHashMap<>();
     private static final Map<String, Process> CHILDREN = new LinkedHashMap<>();
+    private static final String DEFAULT_INTERNAL_GATEWAY_API_KEY = "local-development-internal-gateway-key";
     private static Path processManifest;
     private static BufferedWriter runLog;
 
     static {
         SERVICES.put("identity", List.of(new PortBinding(7048, "https"), new PortBinding(5143, "http")));
+        SERVICES.put("chatbot", List.of(new PortBinding(8001, "http")));
         SERVICES.put("premise", List.of(new PortBinding(7081, "https"), new PortBinding(5038, "http")));
         SERVICES.put("payment", List.of(new PortBinding(5144, "http")));
         SERVICES.put("contract", List.of(new PortBinding(7255, "https"), new PortBinding(5218, "http")));
@@ -137,7 +139,7 @@ public final class BackendApplication {
 
     private static void buildServiceJars(Path root) throws IOException, InterruptedException {
         List<String> args = List.of(
-                "-pl", "gateway,identity,premise,contract,ticketandnotification,payment", "-am", "clean", "package",
+                "-pl", "gateway,identity,premise,contract,ticketandnotification,payment,chatbot", "-am", "clean", "package",
                 "-DskipTests", "-Dmaven.test.skip=true", "-Dmaven.compiler.fork=true");
         List<String> command = new ArrayList<>();
         if (isWindows()) {
@@ -168,6 +170,7 @@ public final class BackendApplication {
             }
 
             List<String> command = new ArrayList<>(List.of("java", "-jar", jar.toString()));
+            if (name.equals("chatbot")) command.add("--spring.profiles.active=chatbot");
             command.add("--server.port=" + ports.get(0).port());
             ProcessBuilder builder = new ProcessBuilder(command).directory(serviceDir.toFile()).inheritIO();
             Map<String, String> env = builder.environment();
@@ -176,12 +179,16 @@ public final class BackendApplication {
             env.putIfAbsent("INTERNAL_GATEWAY_API_KEY", System.getenv().getOrDefault(
                     "INTERNAL_GATEWAY_API_KEY", "local-development-internal-gateway-key"));
             env.put("SPRING_DOCKER_COMPOSE_ENABLED", "false");
-            String internalKey = System.getenv().getOrDefault("INTERNAL_GATEWAY_API_KEY", "local-development-internal-gateway-key");
-            if (name.equals("identity") || name.equals("gateway") || name.equals("contract") || name.equals("ticketandnotification")) {
-                env.put("INTERNAL_GATEWAY_API_KEY", internalKey);
-            }
+            passInternalGatewayKey(name, env, System.getenv());
+            String internalKey = effectiveInternalGatewayKey(System.getenv());
             if (name.equals("premise") || name.equals("contract") || name.equals("payment")) env.put("INTERNAL_API_KEY", internalKey);
-            if (name.equals("premise")) env.put("PREMISE_HTTP_PORT", "5038");
+            if (name.equals("premise")) {
+                env.put("PREMISE_HTTP_PORT", "5038");
+                env.putIfAbsent("CHATBOT_BASE_URL", "http://localhost:8001");
+            }
+            if (name.equals("chatbot")) {
+                env.put("IDENTITY_INTERNAL_AUTHORIZATION_URL", "http://localhost:5143/internal/auth/authorize");
+            }
             if (name.equals("contract")) {
                 env.put("PREMISE_BASE_URL", "http://localhost:5038");
                 env.put("PAYMENT_BASE_URL", "http://localhost:5144");
@@ -343,6 +350,18 @@ public final class BackendApplication {
                 .map(port -> port.port() + "/" + port.protocol())
                 .toList()
                 .toString();
+    }
+
+    static void passInternalGatewayKey(
+            String serviceName, Map<String, String> serviceEnvironment, Map<String, String> launcherEnvironment) {
+        if (serviceName.equals("identity") || serviceName.equals("gateway") || serviceName.equals("contract")
+                || serviceName.equals("ticketandnotification") || serviceName.equals("chatbot")) {
+            serviceEnvironment.put("INTERNAL_GATEWAY_API_KEY", effectiveInternalGatewayKey(launcherEnvironment));
+        }
+    }
+
+    private static String effectiveInternalGatewayKey(Map<String, String> launcherEnvironment) {
+        return launcherEnvironment.getOrDefault("INTERNAL_GATEWAY_API_KEY", DEFAULT_INTERNAL_GATEWAY_API_KEY);
     }
 
     private static synchronized void log(String message) {
