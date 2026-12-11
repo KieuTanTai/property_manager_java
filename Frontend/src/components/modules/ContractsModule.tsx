@@ -5,7 +5,7 @@ import {contractApi} from "@/api/contracts.ts"
 import {identityApi} from "@/api/identity.ts"
 import {ticketApi} from "@/api/ticketAndNotification"
 import {premiseApi} from "@/api/premise"
-import {useDatabaseMutationVersion} from "@/hooks/useDatabaseMutationVersion"
+import {useDatabaseMutationVersion, useVisibleRefreshVersion} from "@/hooks/useDatabaseMutationVersion"
 import type {AccountProfileOption} from "@/types/identity.ts"
 import type {
     ContractForm,
@@ -59,6 +59,7 @@ export function ContractsModule({
                                     canCancelPendingContract = false
                                 }: ContractsModuleProps) {
     const mutationVersion = useDatabaseMutationVersion()
+    const visibleRefreshVersion = useVisibleRefreshVersion()
     const hasLoadedContracts = useRef(false)
     const [contracts, setContracts] = useState<ContractModel[]>([])
     const [regulations, setRegulations] = useState<RegulationModel[]>([])
@@ -144,7 +145,7 @@ export function ContractsModule({
         return () => {
             active = false
         }
-    }, [accountId, ownOnly, mutationVersion])
+    }, [accountId, ownOnly, mutationVersion, visibleRefreshVersion])
 
     useEffect(() => {
         let active = true
@@ -156,10 +157,14 @@ export function ContractsModule({
         if (modal !== "detail" || !selected) return
         let active = true
         void premiseApi.premisesByContract(selected.contractId)
-            .then((items) => { if (active) setContractPremises(items) })
+            .then((items) => {
+                if (!active) return
+                setContractPremises(items)
+                setContractPremiseCounts((current) => ({...current, [selected.contractId]: items.length}))
+            })
             .catch(() => { if (active) setContractPremises([]) })
         return () => { active = false }
-    }, [modal, mutationVersion, selected?.contractId])
+    }, [modal, mutationVersion, visibleRefreshVersion, selected?.contractId])
 
     useEffect(() => {
         let active = true
@@ -177,20 +182,22 @@ export function ContractsModule({
         }
     }, [])
 
+    const contractIds = contracts.map((contract) => contract.contractId).sort().join(",")
     useEffect(() => {
+        if (!contractIds) return
         let active = true
-        void Promise.all(contracts.map(async (contract) => {
+        void Promise.all(contractIds.split(",").map(async (contractId) => {
             try {
-                const items = await premiseApi.premisesByContract(contract.contractId)
-                return [contract.contractId, items.length] as const
+                const items = await premiseApi.premisesByContract(contractId)
+                return [contractId, items.length] as const
             } catch {
-                return [contract.contractId, null] as const
+                return [contractId, null] as const
             }
         })).then((entries) => {
             if (active) setContractPremiseCounts(Object.fromEntries(entries))
         })
         return () => { active = false }
-    }, [contracts])
+    }, [contractIds, mutationVersion])
 
     const visibleContracts = contracts
     const filtered = visibleContracts.filter((item) => filter === "all" || item.contractStatus === filter)
@@ -238,7 +245,6 @@ export function ContractsModule({
     const openDetail = (item: ContractModel) => {
         setSelected(item);
         setContractPremises([])
-        void premiseApi.premisesByContract(item.contractId).then((items) => setContractPremises(items)).catch(() => setContractPremises([]))
         setEditing(false);
         setModal("detail")
     }

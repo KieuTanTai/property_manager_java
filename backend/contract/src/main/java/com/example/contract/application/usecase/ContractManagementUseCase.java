@@ -58,7 +58,7 @@ public interface ContractManagementUseCase {
 
     ContractViolationModel updateViolation(
             UUID id, UUID contractId, String content, BigDecimal penalty,
-            LocalDateTime violationDate, LocalDateTime dueDate, boolean resolved);
+            LocalDateTime violationDate, LocalDateTime dueDate);
 
     void deleteViolation(UUID id);
 

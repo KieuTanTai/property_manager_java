@@ -19,7 +19,9 @@ public class OnlinePaymentSettlementService {
     private final InvoiceRepository invoices;
     private final ReceiptRepository receipts;
 
-    public OnlinePaymentSettlementService(InvoiceRepository invoices, ReceiptRepository receipts) {
+    public OnlinePaymentSettlementService(
+            InvoiceRepository invoices,
+            ReceiptRepository receipts) {
         this.invoices = invoices;
         this.receipts = receipts;
     }
@@ -47,6 +49,7 @@ public class OnlinePaymentSettlementService {
                 invoice.getInvoiceDueDate(),
                 payment.amount(),
                 EInvoiceStatus.PAID);
+        invoice.resolveViolations();
         ReceiptModel receipt = existingReceipt;
         if (receipt == null) {
             receipt = new ReceiptModel(

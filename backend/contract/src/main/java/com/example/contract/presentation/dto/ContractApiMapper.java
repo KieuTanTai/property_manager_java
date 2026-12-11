@@ -42,7 +42,8 @@ public final class ContractApiMapper {
                 model.getViolationPenaltyAmount(),
                 model.getViolationDate(),
                 model.getViolationDueDate(),
-                model.isViolationIsResolved());
+                model.isViolationIsResolved(),
+                model.isViolationIsDeleted());
     }
 
     public static RegulationDto from(RegulationModel model) {
@@ -74,9 +75,22 @@ public final class ContractApiMapper {
                 includeDetails
                         ? model.getInvoiceDetails().stream().map(ContractApiMapper::from).toList()
                         : null,
+                model.getInvoiceViolationTotalAmount(),
+                includeDetails
+                        ? model.getInvoiceViolations().stream().map(ContractApiMapper::from).toList()
+                        : null,
                 includeReceipt && model.getInvoiceReceipt() != null
                         ? from(model.getInvoiceReceipt())
                         : null);
+    }
+
+    public static InvoiceViolationDto from(InvoiceViolationModel model) {
+        return new InvoiceViolationDto(
+                model.getInvoiceViolationId(),
+                model.getInvoiceId(),
+                model.getViolationId(),
+                model.getAmount(),
+                model.getViolation() == null ? null : from(model.getViolation()));
     }
 
     public static InvoiceDetailDto from(InvoiceDetailModel model) {

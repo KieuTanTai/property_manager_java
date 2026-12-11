@@ -44,7 +44,7 @@ import type {PremiseBusinessTypeProductGroup} from "@/types/premise"
 import type {PremisesModuleProps} from "@/types/componentProps"
 import {hasPermission, hasRole, PERMISSIONS} from "@/utils/authorization"
 import {PremiseLocationMap} from "../public/PremiseLocationMap"
-import {useDatabaseMutationVersion} from "@/hooks/useDatabaseMutationVersion"
+import {useDatabaseMutationVersion, useVisibleRefreshVersion} from "@/hooks/useDatabaseMutationVersion"
 
 function toPremiseStatus(status: string): PremiseStatus {
     switch (status.toLowerCase()) {
@@ -272,6 +272,7 @@ export function PremisesModule({
         null,
     )
     const [businessIsEditing, setBusinessIsEditing] = useState(false)
+    const detailRefreshVersion = useVisibleRefreshVersion(modal === "view" || businessModal === "view" || productModal === "edit")
     const [selectedPremise, setSelectedPremise] = useState<Premise | null>(null)
     const [premiseDetailTab, setPremiseDetailTab] = useState<"business-types" | "map">("business-types")
     const [activeMediaIndex, setActiveMediaIndex] = useState(0)
@@ -463,7 +464,7 @@ export function PremisesModule({
             isActive = false
             controller.abort()
         }
-    }, [isCustomer, premiseRefreshVersion])
+    }, [isCustomer, premiseRefreshVersion, detailRefreshVersion])
 
     useEffect(() => {
         let isActive = true
@@ -503,7 +504,7 @@ export function PremisesModule({
         return () => {
             isActive = false
         }
-    }, [isCustomer, premiseRefreshVersion])
+    }, [isCustomer, premiseRefreshVersion, detailRefreshVersion])
 
     const openAdd = () => {
         if (!canCreatePremise) return
@@ -567,12 +568,12 @@ export function PremisesModule({
 
     useEffect(() => {
         if (modal !== "view" || !selectedPremise || premiseIsEditing) return
-        let isActive = true
+        const controller = new AbortController()
         const loadCurrentPremise = async () => {
             try {
-                const details = await premiseApi.getDetailsById(selectedPremise.id)
-                const updated = toPremise(details.premise, locations)
-                if (!isActive) return
+                const details = await premiseApi.getDetailsById(selectedPremise.id, controller.signal)
+                const updated = toPremise(details.premise, details.location ? [toLocation(details.location)] : locations)
+                if (controller.signal.aborted) return
                 setSelectedPremise(updated)
                 setPremises((current) => current.map((item) => item.id === updated.id ? updated : item))
                 setPremiseMedia((current) => [
@@ -585,16 +586,16 @@ export function PremisesModule({
                     businessTypeName: businessType.businessTypeName,
                     products: await premiseApi.getProductsByBusinessType(businessType.businessTypeId),
                 })))
-                if (isActive) setPremiseBusinessTypeProducts(groupedProducts)
+                if (!controller.signal.aborted) setPremiseBusinessTypeProducts(groupedProducts)
             } catch (error) {
-                if (isActive) setPremiseError(
+                if (!controller.signal.aborted) setPremiseError(
                     error instanceof Error ? error.message : "Không được tải lại chi tiết mặt bằng.",
                 )
             }
         }
         void loadCurrentPremise()
-        return () => { isActive = false }
-    }, [locations, modal, premiseIsEditing, premiseRefreshVersion, selectedPremise?.id])
+        return () => controller.abort()
+    }, [locations, modal, premiseIsEditing, premiseRefreshVersion, detailRefreshVersion, selectedPremise?.id])
 
     const handleAssignPremiseBusinessType = async () => {
         if (!canAssignPremiseBusinessType || !selectedPremise || !businessTypeToAssign) return

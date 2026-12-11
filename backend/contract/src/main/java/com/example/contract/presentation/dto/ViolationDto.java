@@ -11,5 +11,6 @@ public record ViolationDto(
         BigDecimal violationPenaltyAmount,
         LocalDateTime violationDate,
         LocalDateTime violationDueDate,
-        boolean violationIsResolved) {
+        boolean violationIsResolved,
+        boolean violationIsDeleted) {
 }

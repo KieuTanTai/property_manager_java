@@ -101,6 +101,7 @@ export const contractApi = {
         violationContent: string;
         violationPenaltyAmount: number;
         violationDate: string;
+        violationDueDate: string;
     }) {
         return request<ContractViolationModel>("/Violation", {method: "POST", body: JSON.stringify(body)})
     },
@@ -108,7 +109,8 @@ export const contractApi = {
         contractId: string;
         violationContent: string;
         violationPenaltyAmount: number;
-        violationDate: string;
+        violationDate?: string;
+        violationDueDate?: string;
     }) {
         return request<ContractViolationModel>(`/Violation/${id}`, {method: "PUT", body: JSON.stringify(body)})
     },

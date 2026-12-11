@@ -17,5 +17,7 @@ public record InvoiceDto(
         LocalDateTime invoiceCreatedAt,
         LocalDateTime invoiceUpdatedAt,
         List<InvoiceDetailDto> invoiceDetails,
+        BigDecimal invoiceViolationTotalAmount,
+        List<InvoiceViolationDto> invoiceViolations,
         ReceiptDto invoiceReceipt) {
 }

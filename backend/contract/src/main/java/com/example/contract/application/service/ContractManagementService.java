@@ -313,27 +313,15 @@ public class ContractManagementService implements ContractManagementUseCase {
     }
 
     @Override
-    @Transactional
     public ContractViolationModel updateViolation(
             UUID id, UUID contractId, String content, BigDecimal penalty,
-            LocalDateTime violationDate, LocalDateTime dueDate, boolean resolved) {
-        ContractViolationModel violation = getViolation(id);
-        if (!contracts.existsById(contractId)) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Contract not found");
-        }
-        violation.update(
-                contractId,
-                content,
-                penalty,
-                violationDate == null ? violation.getViolationDate() : violationDate,
-                dueDate == null ? violation.getViolationDueDate() : dueDate,
-                resolved);
-        return useCases.updateViolation(violation);
+            LocalDateTime violationDate, LocalDateTime dueDate) {
+        return useCases.updateViolation(id, contractId, content, penalty, violationDate, dueDate);
     }
 
     @Override
     public void deleteViolation(UUID id) {
-        violations.deleteById(id);
+        useCases.deleteViolation(id);
     }
 
     @Override
@@ -369,14 +357,10 @@ public class ContractManagementService implements ContractManagementUseCase {
     }
 
     @Override
-    @Transactional
     public MonthlyInvoiceModel updateInvoice(
             UUID id, UUID contractId, LocalDateTime paymentDate, LocalDateTime dueDate,
             BigDecimal totalAmount, EInvoiceStatus status, List<InvoiceDetailModel> invoiceDetails) {
-        MonthlyInvoiceModel invoice = getInvoice(id);
-        invoice.update(contractId, paymentDate, dueDate, totalAmount,
-                status == null ? invoice.getInvoiceStatus() : status);
-        return useCases.updateInvoice(invoice, invoiceDetails);
+        return useCases.updateInvoice(id, contractId, paymentDate, dueDate, totalAmount, status, invoiceDetails);
     }
 
     @Override

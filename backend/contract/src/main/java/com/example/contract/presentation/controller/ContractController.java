@@ -262,8 +262,7 @@ public class ContractController {
                 request.content(),
                 request.penaltyAmount(),
                 request.violationDate(),
-                request.dueDate(),
-                Boolean.TRUE.equals(request.resolved())));
+                request.dueDate()));
     }
 
     @DeleteMapping({"/violations/{id}", "/Violation/{id}"})

@@ -5,6 +5,7 @@ import com.example.contract.model.*;
 import com.example.contract.repository.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -21,24 +22,27 @@ public class ContractService implements ContractUseCase {
     private final InvoiceDetailRepository details;
     private final ReceiptRepository receipts;
     private final ViolationRepository violations;
+    private final InvoiceViolationRepository invoiceViolations;
 
     public ContractService(
             ContractRepository contracts,
             InvoiceRepository invoices,
             InvoiceDetailRepository details,
             ReceiptRepository receipts,
-            ViolationRepository violations) {
+            ViolationRepository violations,
+            InvoiceViolationRepository invoiceViolations) {
         this.contracts = contracts;
         this.invoices = invoices;
         this.details = details;
         this.receipts = receipts;
         this.violations = violations;
+        this.invoiceViolations = invoiceViolations;
     }
 
     @Override
     @Transactional
     public ContractViolationModel addViolation(ContractViolationModel violation) {
-        validateViolation(violation, true);
+        validateViolation(violation);
         if (violation.isViolationIsResolved()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot create a resolved violation");
         }
@@ -46,14 +50,40 @@ public class ContractService implements ContractUseCase {
     }
 
     @Override
-    @Transactional
-    public ContractViolationModel updateViolation(ContractViolationModel violation) {
-        validateViolation(violation, false);
-        return violations.save(violation);
+    @Transactional(isolation = Isolation.SERIALIZABLE)
+    public ContractViolationModel updateViolation(
+            UUID id, UUID contractId, String content, BigDecimal penalty, LocalDateTime date, LocalDateTime due) {
+        ContractViolationModel violation = getViolationForChange(id);
+        if (!violation.getContractId().equals(contractId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A violation cannot be moved to another contract");
+        }
+        if (isNegative(penalty)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Violation penalty amount cannot be negative");
+        }
+        MonthlyInvoiceModel invoice = getInvoiceForViolationChange(id);
+        violation.update(content, penalty,
+                date == null ? violation.getViolationDate() : date,
+                due == null ? violation.getViolationDueDate() : due);
+        validateViolation(violation);
+        if (invoice != null) {
+            invoice.recalculateViolationTotal();
+        }
+        return violation;
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.SERIALIZABLE)
+    public void deleteViolation(UUID violationId) {
+        ContractViolationModel violation = getViolationForChange(violationId);
+        MonthlyInvoiceModel invoice = getInvoiceForViolationChange(violationId);
+        violation.markDeleted();
+        if (invoice != null) {
+            invoice.recalculateViolationTotal();
+        }
+    }
+
+    @Override
+    @Transactional(isolation = Isolation.SERIALIZABLE)
     public MonthlyInvoiceModel addInvoice(MonthlyInvoiceModel invoice, List<InvoiceDetailModel> invoiceDetails) {
         validateInvoice(invoice);
         if (invoiceDetails == null || invoiceDetails.isEmpty()) {
@@ -66,41 +96,57 @@ public class ContractService implements ContractUseCase {
         for (InvoiceDetailModel detail : invoiceDetails) {
             validateDetail(detail, invoice.getInvoiceId());
         }
-        MonthlyInvoiceModel saved = invoices.save(invoice);
-        for (InvoiceDetailModel detail : invoiceDetails) {
-            details.save(detail);
+        violations.findUnbilledForContractForUpdate(invoice.getInvoiceContractId())
+                .forEach(invoice::addViolation);
+        invoice.setInvoiceTotalAmount(sumDetailAmounts(invoiceDetails).add(invoice.getInvoiceViolationTotalAmount()));
+        if (invoice.getInvoiceStatus() == EInvoiceStatus.PAID) {
+            invoice.resolveViolations();
         }
-        return invoices.findById(saved.getInvoiceId()).orElse(saved);
+
+        MonthlyInvoiceModel saved = invoices.save(invoice);
+        saved.getInvoiceDetails().addAll(details.saveAll(invoiceDetails));
+        return saved;
     }
 
     @Override
-    @Transactional
-    public MonthlyInvoiceModel updateInvoice(MonthlyInvoiceModel invoice, List<InvoiceDetailModel> invoiceDetails) {
-        validateInvoice(invoice);
-        if (!contracts.existsById(invoice.getInvoiceContractId())) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Contract not found");
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public MonthlyInvoiceModel updateInvoice(
+            UUID id, UUID contractId, LocalDateTime paymentDate, LocalDateTime dueDate,
+            BigDecimal totalAmount, EInvoiceStatus status, List<InvoiceDetailModel> invoiceDetails) {
+        MonthlyInvoiceModel invoice = invoices.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Invoice not found"));
+        if (invoice.getInvoiceStatus() == EInvoiceStatus.PAID) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A paid invoice cannot be changed");
         }
-        if (!invoices.existsById(invoice.getInvoiceId())) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Invoice not found");
+        if (!invoice.getInvoiceContractId().equals(contractId) && !invoice.getInvoiceViolations().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "An invoice with violations cannot be moved to another contract");
+        }
+
+        invoice.update(contractId, paymentDate, dueDate,
+                totalAmount == null ? invoice.getInvoiceTotalAmount() : totalAmount,
+                status == null ? invoice.getInvoiceStatus() : status);
+        validateInvoice(invoice);
+        if (!contracts.existsById(contractId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Contract not found");
         }
         if (invoiceDetails != null) {
             for (InvoiceDetailModel detail : invoiceDetails) {
-                validateDetail(detail, invoice.getInvoiceId());
+                validateDetail(detail, id);
                 Integer detailId = detail.getInvoiceDetailId();
                 if (detailId == null || detailId <= 0) {
-                    details.save(new InvoiceDetailModel(
-                            invoice.getInvoiceId(),
+                    invoice.getInvoiceDetails().add(details.save(new InvoiceDetailModel(
+                            id,
                             detail.getInvoiceDetailPremiseId(),
                             detail.getInvoiceDetailRentalPrice(),
                             detail.getInvoiceDetailElectricityFee(),
                             detail.getInvoiceDetailWaterFee(),
-                            detail.getInvoiceDetailGarbageFee()));
+                            detail.getInvoiceDetailGarbageFee())));
                     continue;
                 }
 
                 InvoiceDetailModel existing = details.findById(detailId)
                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Invoice detail not found"));
-                if (!invoice.getInvoiceId().equals(existing.getInvoiceDetailInvoiceId())) {
+                if (!id.equals(existing.getInvoiceDetailInvoiceId())) {
                     throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invoice detail belongs to a different invoice");
                 }
                 existing.updateFees(
@@ -109,11 +155,14 @@ public class ContractService implements ContractUseCase {
                         detail.getInvoiceDetailElectricityFee(),
                         detail.getInvoiceDetailWaterFee(),
                         detail.getInvoiceDetailGarbageFee());
-                details.save(existing);
             }
+            invoice.setInvoiceTotalAmount(sumDetailAmounts(invoice.getInvoiceDetails())
+                    .add(invoice.getInvoiceViolationTotalAmount()));
         }
-        invoices.save(invoice);
-        return invoices.findById(invoice.getInvoiceId()).orElse(invoice);
+        if (invoice.getInvoiceStatus() == EInvoiceStatus.PAID) {
+            invoice.resolveViolations();
+        }
+        return invoice;
     }
 
     @Override
@@ -163,6 +212,35 @@ public class ContractService implements ContractUseCase {
         }
     }
 
+    private static BigDecimal sumDetailAmounts(List<InvoiceDetailModel> invoiceDetails) {
+        return invoiceDetails.stream()
+                .map(detail -> detail.getInvoiceDetailRentalPrice()
+                        .add(detail.getInvoiceDetailElectricityFee())
+                        .add(detail.getInvoiceDetailWaterFee())
+                        .add(detail.getInvoiceDetailGarbageFee()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private ContractViolationModel getViolationForChange(UUID id) {
+        ContractViolationModel violation = violations.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Violation not found"));
+        if (violation.isViolationIsResolved() || violation.isViolationIsDeleted()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A resolved or deleted violation cannot be changed");
+        }
+        return violation;
+    }
+
+    private MonthlyInvoiceModel getInvoiceForViolationChange(UUID violationId) {
+        return invoiceViolations.findInvoiceIdByViolationId(violationId).map(invoiceId -> {
+            MonthlyInvoiceModel invoice = invoices.findByIdForUpdate(invoiceId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Invoice not found"));
+            if (invoice.getInvoiceStatus() == EInvoiceStatus.PAID) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "A violation on a paid invoice cannot be changed");
+            }
+            return invoice;
+        }).orElse(null);
+    }
+
     private void validateDetail(InvoiceDetailModel detail, java.util.UUID invoiceId) {
         if (isEmpty(detail.getInvoiceDetailInvoiceId())
                 || !invoiceId.equals(detail.getInvoiceDetailInvoiceId())
@@ -195,7 +273,7 @@ public class ContractService implements ContractUseCase {
         }
     }
 
-    private void validateViolation(ContractViolationModel violation, boolean creating) {
+    private void validateViolation(ContractViolationModel violation) {
         if (isEmpty(violation.getContractId()) || !contracts.existsById(violation.getContractId())) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Contract not found");
         }
@@ -209,9 +287,6 @@ public class ContractService implements ContractUseCase {
         if (violation.getViolationDate() == null || violation.getViolationDueDate() == null
                 || violation.getViolationDueDate().isBefore(violation.getViolationDate())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Violation due date must be on or after violation date");
-        }
-        if (!creating && isEmpty(violation.getViolationId())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Violation id is required");
         }
     }
 

@@ -76,7 +76,7 @@ export function TicketsModule({
                                   notificationsAll = false,
                                   roleCodes = []
                               }: TicketsModuleProps) {
-    const mutationVersion = useDatabaseMutationVersion()
+    const mutationVersion = useDatabaseMutationVersion(true)
     const canCreateTicket = !customerMode && roleCodes.length > 0
     const canViewTickets = !customerMode && (canReadOwn || canCreateTicket || canCreateViolation)
     const isContractEndRequest = (ticket: TicketModel) => /(?:hủy|chấm dứt) hợp đồng/i.test(ticket.ticketContent)
@@ -228,7 +228,6 @@ export function TicketsModule({
                 Date.parse(right.ticketCreatedAt) - Date.parse(left.ticketCreatedAt)))
         }).catch((cause: unknown) => {
             if (!isCurrent) return
-            setTickets([])
             setTicketLoadError(cause instanceof Error ? cause.message : "Không thể tải danh sách yêu cầu.")
         }).finally(() => {
             if (isCurrent) setLoadingTickets(false)
@@ -264,7 +263,6 @@ export function TicketsModule({
             }
         }).catch((cause: unknown) => {
             if (!isCurrent) return
-            setNotifications([])
             setNotificationLoadError(cause instanceof Error ? cause.message : "Không thể tải thông báo.")
         }).finally(() => {
             if (isCurrent) setLoadingNotifications(false)

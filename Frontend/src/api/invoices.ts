@@ -6,10 +6,9 @@ import type {InvoiceDetail, MonthlyInvoice, Receipt, ReceiptPaymentMethod} from 
 import {loadCursorPages} from "@/utils/pagination"
 import type {InvoicesModuleData} from "@/types/invoices"
 
-const toUiInvoice = (invoice: MonthlyInvoiceModel): MonthlyInvoice => ({
+export const toUiInvoice = (invoice: MonthlyInvoiceModel): MonthlyInvoice => ({
     ...invoice,
     invoiceStatus: invoice.invoiceStatus.toLowerCase() as MonthlyInvoice["invoiceStatus"],
-    // The Java invoice API does not currently include violation navigation fields.
     invoiceViolations: invoice.invoiceViolations ?? [],
     invoiceViolationTotalAmount: invoice.invoiceViolationTotalAmount ?? 0,
 })

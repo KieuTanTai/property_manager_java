@@ -12,7 +12,7 @@ import java.util.UUID;
 
 public record ViolationRequest(
         @NotNull UUID contractId,
-        @NotBlank @Size(max = 150) @JsonAlias("violationContent") String content,
+        @NotBlank @Size(max = 1000) @JsonAlias("violationContent") String content,
         @DecimalMin("0.00") @JsonAlias("violationPenaltyAmount") BigDecimal penaltyAmount,
         LocalDateTime violationDate,
         @JsonAlias("violationDueDate") LocalDateTime dueDate,
