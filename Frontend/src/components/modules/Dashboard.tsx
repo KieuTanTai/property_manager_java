@@ -3,6 +3,7 @@ import {contractApi} from "@/api/contracts"
 import {identityApi} from "@/api/identity"
 import {premiseApi} from "@/api/premise"
 import {ticketApi} from "@/api/ticketAndNotification"
+import {useDatabaseMutationVersion} from "@/hooks/useDatabaseMutationVersion"
 import type {PremiseModel} from "@/types/premise"
 import {fmt} from "@/scripts/format.ts"
 import type {PremiseStatus} from "@/types/premise"
@@ -26,38 +27,30 @@ function StatCard({label, value, sub, color}: StatCardProps) {
 }
 
 export function Dashboard() {
+    const mutationVersion = useDatabaseMutationVersion()
     const [data, setData] = useState<DashboardData>({premises: [], contracts: [], invoices: [], tickets: [], customerAccounts: []})
     const [error, setError] = useState<string | null>(null)
     const [isLoading, setIsLoading] = useState(true)
 
     useEffect(() => {
         const controller = new AbortController()
-        void Promise.allSettled([
+        setIsLoading(true)
+        setError(null)
+        void Promise.all([
             premiseApi.getPremise(controller.signal),
             loadCursorPages((cursor, signal) => contractApi.contracts(cursor, signal), controller.signal),
             loadCursorPages((cursor, signal) => contractApi.invoices(cursor, signal), controller.signal),
             ticketApi.tickets(controller.signal),
             identityApi.getAccountsByRoleCode("Customer").catch(() => []),
-        ]).then(([premisesResult, contractsResult, invoicesResult, ticketsResult, customerAccountsResult]) => {
-            if (controller.signal.aborted) return
-            const premises = premisesResult.status === "fulfilled" ? premisesResult.value : []
-            const contracts = contractsResult.status === "fulfilled" ? contractsResult.value : []
-            const invoices = invoicesResult.status === "fulfilled" ? invoicesResult.value : []
-            const tickets = ticketsResult.status === "fulfilled" ? ticketsResult.value : []
-            const customerAccounts = customerAccountsResult.status === "fulfilled" ? customerAccountsResult.value : []
-            setData({premises, contracts, invoices, tickets, customerAccounts})
-            const failedSources = [premisesResult, contractsResult, invoicesResult, ticketsResult]
-                .filter((result) => result.status === "rejected").length
-            if (failedSources > 0) {
-                setError(failedSources === 4
-                    ? "Không tải được dữ liệu tổng quan từ các dịch vụ."
-                    : `Một số dữ liệu tổng quan chưa tải được (${failedSources} dịch vụ); các số liệu còn lại vẫn được hiển thị.`)
-            }
+        ]).then(([premises, contracts, invoices, tickets, customerAccounts]) => {
+            if (!controller.signal.aborted) setData({premises, contracts, invoices, tickets, customerAccounts})
+        }).catch((cause: unknown) => {
+            if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Không tải được tổng quan.")
         }).finally(() => {
             if (!controller.signal.aborted) setIsLoading(false)
         })
         return () => controller.abort()
-    }, [])
+    }, [mutationVersion])
 
     const rented = data.premises.filter((premise) => premise.premiseStatus === "Rented").length
     const available = data.premises.filter((premise) => premise.premiseStatus === "Available").length
@@ -66,8 +59,7 @@ export function Dashboard() {
     const violations = data.contracts.flatMap((contract) => contract.contractViolations ?? [])
     const unresolvedViolations = violations.filter((violation) => !violation.violationIsResolved).length
     const openTickets = data.tickets.filter((ticket) => !ticket.ticketIsResolved).length
-    const totalRevenue = data.invoices
-        .reduce((sum, invoice) => sum + invoiceReceivedAmount(invoice), 0)
+    const totalRevenue = data.invoices.reduce((sum, invoice) => sum + invoiceReceivedAmount(invoice), 0)
     const getContractCustomerName = (accountId: string) => {
         const account = data.customerAccounts.find((item) => item.accountId.toLowerCase() === accountId.toLowerCase())
         return formatProfileFullName(account?.userProfile) || account?.accountEmail || "khách thuê"
@@ -107,13 +99,13 @@ export function Dashboard() {
         {error && <p role="alert"
                      className="mb-4 rounded-lg border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
         <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
-            <StatCard label="Mặt bằng đang thuê" value={isLoading ? "—" : rented}
+            <StatCard label="Mặt bằng đang thuê" value={isLoading ? "Đang tính…" : error ? "—" : rented}
                       sub={isLoading ? undefined : `${available} còn trống`} color="bg-blue-500"/>
-            <StatCard label="Hợp đồng hiệu lực" value={isLoading ? "—" : activeContracts} sub="Đã ký kết"
+            <StatCard label="Hợp đồng hiệu lực" value={isLoading ? "Đang tính…" : error ? "—" : activeContracts} sub="Đã ký kết"
                       color="bg-emerald-500"/>
-            <StatCard label="Doanh thu đã thu" value={isLoading ? "—" : fmt(totalRevenue)}
+            <StatCard label="Doanh thu đã thu" value={isLoading ? "Đang tính…" : error ? "—" : fmt(totalRevenue)}
                       sub="Từ hóa đơn đã thanh toán" color="bg-violet-500"/>
-            <StatCard label="Hóa đơn quá hạn" value={isLoading ? "—" : overdueInvoices}
+            <StatCard label="Hóa đơn quá hạn" value={isLoading ? "Đang tính…" : error ? "—" : overdueInvoices}
                       sub={`${unresolvedViolations} vi phạm chưa xử lý`} color="bg-red-500"/>
         </div>
 

@@ -15,6 +15,7 @@ import type {
     TicketType,
 } from "@/types/tickets"
 import {ticketApi} from "@/api/ticketAndNotification"
+import {useDatabaseMutationVersion} from "@/hooks/useDatabaseMutationVersion"
 import {APP_SETTINGS} from "@/config/appSettings"
 import {
     FormField,
@@ -29,7 +30,6 @@ import {hasRole} from "@/utils/authorization"
 import type {TicketsModuleProps} from "@/types/componentProps"
 
 const button = "rounded-lg px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50"
-const isTicketVideo = (url: string) => /^data:video\//i.test(url) || /\.(mp4|webm|mov)(?:[?#]|$)/i.test(url)
 const ticketTypes: TicketType[] = ["Review", "Complaint", "Violation", "Feedback"]
 const ticketLabel: Record<TicketType, string> = {
     Review: "Đánh giá",
@@ -43,7 +43,20 @@ const ticketTypeBadgeClass: Record<TicketType, string> = {
     Violation: "bg-rose-50 text-rose-700 ring-rose-200",
     Feedback: "bg-violet-50 text-violet-700 ring-violet-200",
 }
-const notificationLabel: Record<NotificationType, string> = {Violation: "Vi phạm", Ticket: "Yêu cầu", Other: "Khác"}
+const notificationLabel: Record<NotificationType, string> = {
+    Violation: "Vi phạm",
+    Ticket: "Yêu cầu",
+    ContractSigned: "Hợp đồng đã ký",
+    ContractCanceled: "Hợp đồng đã hủy",
+    Other: "Khác",
+}
+const notificationBadgeClass: Record<NotificationType, string> = {
+    Violation: "bg-rose-50 text-rose-700 ring-rose-200",
+    Ticket: "bg-sky-50 text-sky-700 ring-sky-200",
+    ContractSigned: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+    ContractCanceled: "bg-red-100 text-red-900 ring-red-400",
+    Other: "bg-violet-50 text-violet-700 ring-violet-200",
+}
 const notificationRoleLabel: Record<NotificationRecipientRole, string> = {
     Admin: "Admin",
     Manager: "Manager",
@@ -59,11 +72,14 @@ export function TicketsModule({
                                   ownOnly = false,
                                   canReadOwn = false,
                                   canCreateViolation = false,
+                                  canHandleContractRequests = false,
                                   notificationsAll = false,
                                   roleCodes = []
                               }: TicketsModuleProps) {
+    const mutationVersion = useDatabaseMutationVersion()
     const canCreateTicket = !customerMode && roleCodes.length > 0
     const canViewTickets = !customerMode && (canReadOwn || canCreateTicket || canCreateViolation)
+    const isContractEndRequest = (ticket: TicketModel) => /(?:hủy|chấm dứt) hợp đồng/i.test(ticket.ticketContent)
     const [tickets, setTickets] = useState<TicketModel[]>([])
     const [notifications, setNotifications] = useState<NotificationModel[]>([])
     const [accountDisplayNames, setAccountDisplayNames] = useState<Record<string, string>>({})
@@ -205,7 +221,7 @@ export function TicketsModule({
         }
 
         let isCurrent = true
-        setLoadingTickets(true)
+        if (mutationVersion === 0) setLoadingTickets(true)
         setTicketLoadError(null)
         void ticketApi.tickets().then((items) => {
             if (isCurrent) setTickets([...items].sort((left, right) =>
@@ -220,7 +236,7 @@ export function TicketsModule({
         return () => {
             isCurrent = false
         }
-    }, [canViewTickets, customerMode, ticketReload])
+    }, [canViewTickets, customerMode, ticketReload, mutationVersion])
 
     useEffect(() => {
         if (!customerMode) {
@@ -236,7 +252,7 @@ export function TicketsModule({
         }
 
         let isCurrent = true
-        setLoadingNotifications(true)
+        if (mutationVersion === 0) setLoadingNotifications(true)
         setNotificationLoadError(null)
         const loadNotifications = notificationsAll
             ? ticketApi.notifications()
@@ -256,7 +272,7 @@ export function TicketsModule({
         return () => {
             isCurrent = false
         }
-    }, [accountId, customerMode, notificationReload, notificationsAll])
+    }, [accountId, customerMode, notificationReload, notificationsAll, mutationVersion])
 
     useEffect(() => {
         if (modal !== "notification") return
@@ -323,14 +339,7 @@ export function TicketsModule({
         const selectedContent = ticketForm.content
         const selectedAccountId = ticketForm.accountId
         const done = await run(async () => {
-            const imageDataUrls: string[] = await Promise.all(selectedImages.map((file) => file.type.startsWith("video/")
-                ? new Promise<string>((resolve, reject) => {
-                    const reader = new FileReader()
-                    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Không thể đọc video."))
-                    reader.onerror = () => reject(new Error("Không thể đọc video."))
-                    reader.readAsDataURL(file)
-                })
-                : compressImageToDataUrl(file, "standard")))
+            const imageDataUrls: string[] = await Promise.all(selectedImages.map((file) => compressImageToDataUrl(file, "standard")))
             const created = await ticketApi.createTicket({
                 accountId: selectedAccountId,
                 content: selectedContent,
@@ -569,40 +578,23 @@ export function TicketsModule({
                         <span className="rounded-md bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700">Đã xử lý</span> :
                         <div className="flex flex-col items-end gap-2">
                             <span className="rounded-md bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800">Chưa xử lý</span>
-                            {!ownOnly && <button className={`${button} bg-blue-600 text-white`} disabled={saving}
+                            {!ownOnly && <button className={`${button} bg-blue-600 text-white`} disabled={saving || (isContractEndRequest(ticket) && !canHandleContractRequests)}
                                                  onClick={() => void run(async () => {
                                                      const updated = await ticketApi.updateTicket(ticket, true)
                                                      setTickets((current) => current.map((item) => item.ticketId === updated.ticketId
                                                          ? {...updated, ticketMedias: item.ticketMedias}
                                                          : item))
-                                                 }, "Đã xử lý ticket.")}>Đánh dấu xử lý</button>}
+                                                 }, "Đã xử lý ticket.")}>{isContractEndRequest(ticket) && !canHandleContractRequests ? "Thiếu quyền xử lý" : "Đánh dấu xử lý"}</button>}
                         </div>}</div>
                 {ticket.ticketMedias.length > 0 &&
-                    <div className="mt-3 flex flex-wrap gap-2">{ticket.ticketMedias.map((media, index) => {
-                        const video = isTicketVideo(media.ticketMediaImageUrl)
-                        return <button
-                            key={media.ticketMediaId} type="button" onClick={() => setImageToView({
-                                urls: ticket.ticketMedias.map((item) => item.ticketMediaImageUrl),
-                                index
-                            })} aria-label={video ? `Phát video ${index + 1} đính kèm` : `Xem ảnh ${index + 1} đính kèm`}
-                            className="relative h-20 w-20 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
-                            {video
-                                ? <>
-                                    <video src={media.ticketMediaImageUrl} muted playsInline preload="metadata"
-                                           aria-hidden="true" className="h-full w-full object-cover"/>
-                                    <span aria-hidden="true"
-                                          className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/15">
-                                        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/90 text-slate-900 shadow">
-                                            <svg viewBox="0 0 24 24" fill="currentColor" className="ml-0.5 h-5 w-5">
-                                                <path d="M8 5.5v13l10-6.5z"/>
-                                            </svg>
-                                        </span>
-                                    </span>
-                                </>
-                                : <img src={media.ticketMediaImageUrl} alt={`Ảnh ${index + 1} đính kèm ticket`}
-                                       className="h-full w-full object-cover"/>}
-                        </button>
-                    })}</div>}
+                    <div className="mt-3 flex flex-wrap gap-2">{ticket.ticketMedias.map((media, index) => <button
+                        key={media.ticketMediaId} type="button" onClick={() => setImageToView({
+                        urls: ticket.ticketMedias.map((item) => item.ticketMediaImageUrl),
+                        index
+                    })} aria-label={`Xem ảnh ${index + 1} đính kèm`}
+                        className="h-20 w-20 overflow-hidden rounded-lg border border-slate-200 bg-slate-100"><img
+                        src={media.ticketMediaImageUrl} alt={`Ảnh ${index + 1} đính kèm ticket`}
+                        className="h-full w-full object-cover"/></button>)}</div>}
             </article>)}{!loadingTickets && !ticketLoadError && filteredTickets.length === 0 &&
                 <p className="rounded-xl border border-dashed border-slate-300 bg-white py-10 text-center text-sm text-slate-500">Không
                     có ticket.</p>}</div>
@@ -701,7 +693,7 @@ export function TicketsModule({
                         <div className="flex items-start justify-between gap-4">
                             <div className="min-w-0">
                                 <div className="mb-2 flex flex-wrap items-center gap-2"><span
-                                    className="rounded-md bg-violet-50 px-2 py-1 text-xs font-semibold text-violet-700">{notificationLabel[item.notificationType]}</span><span
+                                    className={`rounded-md px-2 py-1 text-xs font-semibold ring-1 ring-inset ${notificationBadgeClass[item.notificationType]}`}>{notificationLabel[item.notificationType]}</span><span
                                     className="font-mono text-xs text-slate-400">{item.notificationId}</span><span
                                     className="text-xs text-slate-500">Người gửi: {accountDisplayName(item.notificationSenderAccountId)}</span>
                                 </div>
@@ -923,8 +915,8 @@ export function TicketsModule({
                     ...ticketForm,
                     content: event.target.value
                 })}/></FormField>
-                <FormField label="Tệp đính kèm"><ImageAttachments files={ticketImages}
-                                                                  onChange={setTicketImages} allowVideo/></FormField>
+                <FormField label="Ảnh đính kèm"><ImageAttachments files={ticketImages}
+                                                                  onChange={setTicketImages}/></FormField>
                 <div className="flex justify-end gap-2">
                     <button type="button" className={`${button} border border-slate-200`}
                             onClick={() => setModal(null)}>Hủy
@@ -937,17 +929,14 @@ export function TicketsModule({
         </Modal>}
 
         {imageToView && <div role="dialog" aria-modal="true"
-                             aria-label={`${isTicketVideo(imageToView.urls[imageToView.index]) ? "Video" : "Ảnh"} ${imageToView.index + 1} trong ${imageToView.urls.length} tệp đính kèm`}
+                             aria-label={`Ảnh ${imageToView.index + 1} trong ${imageToView.urls.length} ảnh đính kèm`}
                              onClick={() => setImageToView(null)}
                              className="fixed inset-0 z-[80] flex items-center justify-center bg-black/95 p-4">
             <button type="button" aria-label="Đóng ảnh" onClick={() => setImageToView(null)}
                     className="absolute right-5 top-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white/10 text-3xl text-white">&times;</button>
-            {isTicketVideo(imageToView.urls[imageToView.index])
-                ? <video src={imageToView.urls[imageToView.index]} controls autoPlay onClick={(event) => event.stopPropagation()}
-                         className="max-h-[calc(100vh-3rem)] max-w-[calc(100vw-3rem)]"/>
-                : <img src={imageToView.urls[imageToView.index]} alt={`Ảnh ${imageToView.index + 1} đính kèm ticket`}
-                       onClick={(event) => event.stopPropagation()}
-                       className="max-h-[calc(100vh-3rem)] max-w-[calc(100vw-3rem)] object-contain"/>}
+            <img src={imageToView.urls[imageToView.index]} alt={`Ảnh ${imageToView.index + 1} đính kèm ticket`}
+                 onClick={(event) => event.stopPropagation()}
+                 className="max-h-[calc(100vh-3rem)] max-w-[calc(100vw-3rem)] object-contain"/>
             {imageToView.urls.length > 1 && <>
                 <button type="button" aria-label="Ảnh trước" onClick={(event) => {
                     event.stopPropagation();

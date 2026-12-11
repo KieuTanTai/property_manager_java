@@ -14,6 +14,7 @@ import type {
 import {APP_SETTINGS} from "@/config/appSettings"
 import {createApiHeaders} from "@/api/authHeaders"
 import {apiErrorMessage, networkErrorMessage} from "@/api/apiError"
+import {notifyDatabaseMutation} from "@/api/mutationObserver"
 
 const base = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/$/, "")
 const baseReqPageItemsLoaded = String(APP_SETTINGS.pagination.defaultPageLoaded * APP_SETTINGS.pagination.defaultPageSize)
@@ -33,6 +34,7 @@ async function request<T>(path: string, init?: RequestInit, includeAccessToken =
         if (error instanceof DOMException && error.name === "AbortError") throw error
         throw new Error(networkErrorMessage("Contract API"))
     }
+    notifyDatabaseMutation(response, init, `${base}${path}`)
     if (!response.ok) {
         const detail = await response.text()
         if (response.status === 404 && /no (contracts|regulations|violations|invoices|receipts) found/i.test(detail)) {
@@ -65,6 +67,12 @@ export const contractApi = {
         if (includeRegulations) query.set("isGetRegulations", "true")
         if (cursor) query.set("cursor", cursor)
         return request<CursorPage<ContractModel>>(`/Contract?${query}`, {signal})
+    },
+    handleCustomerPendingContractAction(contractId: string, action: "Sign" | "Cancel") {
+        return request<ContractModel>(`/Contract/${encodeURIComponent(contractId)}/customer-pending-action`, {
+            method: "POST",
+            body: JSON.stringify({action}),
+        })
     },
     regulations(cursor: string | null = null) {
         const query = new URLSearchParams({pageSize: maxPageLoaded})
@@ -130,12 +138,6 @@ export const contractApi = {
     },
     updateContract(id: string, body: UpdateContractRequest) {
         return request<ContractModel>(`/Contract/${id}`, {method: "PUT", body: JSON.stringify(body)})
-    },
-    customerPendingAction(id: string, action: "Sign" | "Cancel") {
-        return request<ContractModel>(`/contract/${id}/customer-pending-action`, {
-            method: "POST",
-            body: JSON.stringify({action}),
-        })
     },
     invoices(cursor: string | null = null, signal?: AbortSignal) {
         const query = new URLSearchParams({pageSize: maxPageLoaded, isGetDetails: "true", isGetReceipt: "true"})

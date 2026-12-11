@@ -9,7 +9,7 @@ import type {InvoicesModuleData} from "@/types/invoices"
 const toUiInvoice = (invoice: MonthlyInvoiceModel): MonthlyInvoice => ({
     ...invoice,
     invoiceStatus: invoice.invoiceStatus.toLowerCase() as MonthlyInvoice["invoiceStatus"],
-    // The Java invoice API does not currently include the violation navigation fields.
+    // The Java invoice API does not currently include violation navigation fields.
     invoiceViolations: invoice.invoiceViolations ?? [],
     invoiceViolationTotalAmount: invoice.invoiceViolationTotalAmount ?? 0,
 })
